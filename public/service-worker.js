@@ -17,11 +17,11 @@ self.addEventListener('push', (event) => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch (e) { data = {}; }
 
-  const title = data.title || 'Sonnet CRM';
+  const title = data.title || 'Grupo Gemex CRM';
   const options = {
     body: data.body || '',
     icon: '/logo192.png',
-    badge: '/logo192.png',
+    badge: '/badge-96.png',
     data: { url: data.url || '/' },
   };
 
