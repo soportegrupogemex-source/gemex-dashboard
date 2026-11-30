@@ -151,7 +151,7 @@ export const construirLiquidacionPdf = async (d) => {
 
   y += 14;
   doc.setFontSize(10);
-  fila(y, 'DIFERENCIA A PAGAR', fmtN(saldoNeto), true);
+  fila(y, saldoNeto < 0 ? 'DIFERENCIA A FAVOR DEL CLIENTE' : 'DIFERENCIA A PAGAR', fmtN(Math.abs(saldoNeto)), true);
   linea(y - 5, R - 38, R, 0.4); linea(y + 2, R - 38, R, 0.4);
 
   if (cuotas > 0) {

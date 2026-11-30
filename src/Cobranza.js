@@ -11,8 +11,9 @@ import { usePuede } from './PermisosContext';
 // puede llevar un comprobante adjunto (bucket privado 'cobranza').
 const ROLES_GERENTE = ['Gerente Editor', 'Gerente Operador'];
 // Importes con centavos (los pagos y montos de cobranza pueden llevarlos).
-const fmt = (n) => fmtDinero(n, { centavos: true });
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+// Los negativos (devoluciones y saldos a favor del cliente) se muestran como -$1,000.00.
+const fmt = (n) => `${r2(n) < 0 ? '-' : ''}${fmtDinero(Math.abs(r2(n)), { centavos: true })}`;
 // Tipo de cada movimiento de "Enganche y pagos". "Cotejo" = ya pagó la financiera.
 const TIPOS_PAGO = ['Apartado', 'Enganche', 'Abono', 'Cotejo'];
 
@@ -224,8 +225,11 @@ export default function Cobranza({ miRol, miAgente }) {
 
   const agregarPago = async () => {
     if (!puedeAgregarPagos) return;
-    if (!nuevoPago.monto || r2(nuevoPago.monto) <= 0) return;
+    const monto = r2(nuevoPago.monto);
+    if (monto === 0) return;
     if (!nuevoPago.tipo) { alert('Elige el tipo de pago: Apartado, Enganche, Abono o Cotejo'); return; }
+    // Importe negativo = dinero que se le entrega al cliente (p. ej. el crédito salió por más que el precio).
+    if (monto < 0 && !window.confirm(`Vas a registrar un movimiento negativo de ${fmt(monto)}: dinero que se le devuelve al cliente. ¿Continuar?`)) return;
     setSubiendoComprobante(true);
     const { data: { user } } = await supabase.auth.getUser();
 
@@ -240,7 +244,7 @@ export default function Cobranza({ miRol, miAgente }) {
     const { data, error } = await supabase.from('cobranza_pagos').insert([{
       unidad_id: unidadAbierta.id,
       fecha: nuevoPago.fecha,
-      monto: r2(nuevoPago.monto),
+      monto,
       tipo_pago: nuevoPago.tipo,
       comprobante_path: comprobantePath,
       capturado_por: user?.email || null,
@@ -444,8 +448,8 @@ export default function Cobranza({ miRol, miAgente }) {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                   {ventaPorUnidad[u.id]?.tipo_compra && <span style={{ fontSize: '13px', padding: '4px 12px', borderRadius: '20px', background: '#F3F0FF', color: '#8B5CF6', fontWeight: '600' }}>{ventaPorUnidad[u.id].tipo_compra}</span>}
                   <div style={{ fontSize: '12px', color: '#888' }}>Pagado: <span style={{ color: '#1a1a2e', fontWeight: '600' }}>{fmt(pagado)}</span></div>
-                  <div style={{ fontSize: '11px', fontWeight: '700', color: saldoNeto <= 0 ? '#10B981' : '#B45309', background: saldoNeto <= 0 ? '#EAF3DE' : '#FFF4E5', borderRadius: '20px', padding: '4px 12px' }}>
-                    Saldo neto: {fmt(saldoNeto)}
+                  <div style={{ fontSize: '11px', fontWeight: '700', color: saldoNeto < 0 ? '#A32D2D' : saldoNeto === 0 ? '#10B981' : '#B45309', background: saldoNeto < 0 ? '#FCEBEB' : saldoNeto === 0 ? '#EAF3DE' : '#FFF4E5', borderRadius: '20px', padding: '4px 12px' }}>
+                    {saldoNeto < 0 ? 'A favor del cliente' : 'Saldo neto'}: {fmt(saldoNeto)}
                   </div>
                   {cotejada && s.liquidacion_final_fecha && <div style={{ fontSize: '11px', color: '#888' }}>Cotejada el {new Date(s.liquidacion_final_fecha).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }).replace('.', '')}</div>}
                   <div style={{ fontSize: '11px', fontWeight: '700', color: '#fff', background: COLOR_ETAPA[etapa], borderRadius: '20px', padding: '4px 12px' }}>{etapa}</div>
@@ -489,10 +493,11 @@ export default function Cobranza({ miRol, miAgente }) {
               <div style={{ fontSize: '13px', fontWeight: '600', color: '#1a1a2e', margin: '16px 0 8px' }}>Enganche y pagos</div>
               {pagos.length > 0 && (
                 <div style={{ marginBottom: '8px' }}>
-                  {pagos.map(p => (
+                  {/* De la fecha más antigua a la más reciente, sin importar el orden en que se capturaron. */}
+                  {[...pagos].sort((a, b) => String(a.fecha || '').localeCompare(String(b.fecha || '')) || String(a.created_at || '').localeCompare(String(b.created_at || ''))).map(p => (
                     <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', borderBottom: '0.5px solid #f0f0f0', fontSize: '13px' }}>
                       <span style={{ color: '#888' }}>{p.fecha}</span>
-                      <span style={{ color: '#1a1a2e', fontWeight: '600' }}>{fmt(p.monto)}</span>
+                      <span style={{ color: Number(p.monto) < 0 ? '#C0392B' : '#1a1a2e', fontWeight: '600' }}>{fmt(p.monto)}</span>
                       {p.tipo_pago
                         ? <span style={{ fontSize: '11px', padding: '2px 9px', borderRadius: '20px', fontWeight: '600', background: p.tipo_pago === 'Cotejo' ? '#EAF3DE' : '#F3F0FF', color: p.tipo_pago === 'Cotejo' ? '#27500A' : '#8B5CF6' }}>{p.tipo_pago}</span>
                         : <span style={{ fontSize: '11px', color: '#bbb' }}>—</span>}
@@ -508,8 +513,14 @@ export default function Cobranza({ miRol, miAgente }) {
               {puedeAgregarPagos && <div style={{ display: 'flex', gap: '8px', marginBottom: '8px', flexWrap: 'wrap' }}>
                 <input type="date" value={nuevoPago.fecha} onChange={e => setNuevoPago(p => ({ ...p, fecha: e.target.value }))}
                   style={{ flex: 1, minWidth: '120px', padding: '8px 10px', border: '0.5px solid #ddd', borderRadius: '8px', fontSize: '13px' }} />
-                <InputDinero placeholder="Monto" value={nuevoPago.monto} onChange={e => setNuevoPago(p => ({ ...p, monto: e.target.value }))}
-                  style={{ flex: 1, minWidth: '90px', padding: '8px 10px', border: '0.5px solid #ddd', borderRadius: '8px', fontSize: '13px' }} />
+                <InputDinero permitirNegativo placeholder="Monto" value={nuevoPago.monto} onChange={e => setNuevoPago(p => ({ ...p, monto: e.target.value }))}
+                  style={{ flex: 1, minWidth: '90px', padding: '8px 10px', border: '0.5px solid #ddd', borderRadius: '8px', fontSize: '13px', color: String(nuevoPago.monto).startsWith('-') ? '#C0392B' : '#1a1a2e' }} />
+                {/* El teclado numérico del celular no trae el signo menos: este botón lo pone o lo quita. */}
+                <button type="button" title="Cambiar entre positivo y negativo" aria-label="Cambiar signo del monto"
+                  onClick={() => setNuevoPago(p => ({ ...p, monto: String(p.monto).startsWith('-') ? String(p.monto).slice(1) : `-${p.monto}` }))}
+                  style={{ padding: '8px 12px', background: String(nuevoPago.monto).startsWith('-') ? '#FCEBEB' : '#fff', color: String(nuevoPago.monto).startsWith('-') ? '#A32D2D' : '#555', border: '0.5px solid #ddd', borderRadius: '8px', fontSize: '13px', cursor: 'pointer' }}>
+                  +/−
+                </button>
                 <select value={nuevoPago.tipo} onChange={e => setNuevoPago(p => ({ ...p, tipo: e.target.value }))}
                   style={{ flex: 1, minWidth: '110px', padding: '8px 10px', border: '0.5px solid #ddd', borderRadius: '8px', fontSize: '13px', background: '#fff', color: nuevoPago.tipo ? '#1a1a2e' : '#999' }}>
                   <option value="">Tipo de pago</option>
@@ -526,8 +537,8 @@ export default function Cobranza({ miRol, miAgente }) {
 
               <div style={{ background: '#f9f9f9', borderRadius: '10px', padding: '12px', fontSize: '13px', marginBottom: '16px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: '#555' }}>Diferencia por cubrir</span>
-                  <span style={{ fontWeight: '600' }}>{fmt(diferenciaPorCubrir)}</span>
+                  <span style={{ color: '#555' }}>{diferenciaPorCubrir < 0 ? 'Diferencia a favor del cliente' : 'Diferencia por cubrir'}</span>
+                  <span style={{ fontWeight: '600', color: diferenciaPorCubrir < 0 ? '#C0392B' : 'inherit' }}>{fmt(diferenciaPorCubrir)}</span>
                 </div>
               </div>
 
@@ -584,8 +595,8 @@ export default function Cobranza({ miRol, miAgente }) {
 
               <div style={{ background: '#f9f9f9', borderRadius: '10px', padding: '12px', fontSize: '13px', marginBottom: '20px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
-                  <span style={{ color: '#555' }}>Saldo neto</span>
-                  <span style={{ fontWeight: '700', color: saldoNeto <= 0 ? '#10B981' : '#F59E0B' }}>{fmt(saldoNeto)}</span>
+                  <span style={{ color: '#555' }}>{saldoNeto < 0 ? 'Saldo neto (a favor del cliente)' : 'Saldo neto'}</span>
+                  <span style={{ fontWeight: '700', color: saldoNeto < 0 ? '#C0392B' : saldoNeto === 0 ? '#10B981' : '#F59E0B' }}>{fmt(saldoNeto)}</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span style={{ color: '#555' }}>Remanente</span>
