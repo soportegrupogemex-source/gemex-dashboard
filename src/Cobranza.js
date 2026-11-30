@@ -15,7 +15,9 @@ const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 // Los negativos (devoluciones y saldos a favor del cliente) se muestran como -$1,000.00.
 const fmt = (n) => `${r2(n) < 0 ? '-' : ''}${fmtDinero(Math.abs(r2(n)), { centavos: true })}`;
 // Tipo de cada movimiento de "Enganche y pagos". "Cotejo" = ya pagó la financiera.
-const TIPOS_PAGO = ['Apartado', 'Enganche', 'Abono', 'Cotejo'];
+// "Devolución" = dinero que se le entrega al cliente (siempre en negativo).
+const TIPOS_PAGO = ['Apartado', 'Enganche', 'Abono', 'Cotejo', 'Devolución'];
+const ESTILO_TIPO = { Cotejo: { background: '#EAF3DE', color: '#27500A' }, 'Devolución': { background: '#FCEBEB', color: '#A32D2D' } };
 
 const COLOR_ETAPA = { 'Sin pagos': '#F59E0B', 'En cobranza': '#3B82F6', 'Cotejada': '#10B981' };
 const SEG_VACIO = { financiera_1_monto: 0, financiera_2_monto: 0, financiera_1_recibido: null, financiera_2_recibido: null, liberacion_monto: 0, cuotas_condominales: 0 };
@@ -225,9 +227,9 @@ export default function Cobranza({ miRol, miAgente }) {
 
   const agregarPago = async () => {
     if (!puedeAgregarPagos) return;
-    const monto = r2(nuevoPago.monto);
-    if (monto === 0) return;
-    if (!nuevoPago.tipo) { alert('Elige el tipo de pago: Apartado, Enganche, Abono o Cotejo'); return; }
+    if (r2(nuevoPago.monto) === 0) return;
+    if (!nuevoPago.tipo) { alert('Elige el tipo de pago: Apartado, Enganche, Abono, Cotejo o Devolución'); return; }
+    const monto = nuevoPago.tipo === 'Devolución' ? -Math.abs(r2(nuevoPago.monto)) : r2(nuevoPago.monto);
     // Importe negativo = dinero que se le entrega al cliente (p. ej. el crédito salió por más que el precio).
     if (monto < 0 && !window.confirm(`Vas a registrar un movimiento negativo de ${fmt(monto)}: dinero que se le devuelve al cliente. ¿Continuar?`)) return;
     setSubiendoComprobante(true);
@@ -499,7 +501,7 @@ export default function Cobranza({ miRol, miAgente }) {
                       <span style={{ color: '#888' }}>{p.fecha}</span>
                       <span style={{ color: Number(p.monto) < 0 ? '#C0392B' : '#1a1a2e', fontWeight: '600' }}>{fmt(p.monto)}</span>
                       {p.tipo_pago
-                        ? <span style={{ fontSize: '11px', padding: '2px 9px', borderRadius: '20px', fontWeight: '600', background: p.tipo_pago === 'Cotejo' ? '#EAF3DE' : '#F3F0FF', color: p.tipo_pago === 'Cotejo' ? '#27500A' : '#8B5CF6' }}>{p.tipo_pago}</span>
+                        ? <span style={{ fontSize: '11px', padding: '2px 9px', borderRadius: '20px', fontWeight: '600', ...(ESTILO_TIPO[p.tipo_pago] || { background: '#F3F0FF', color: '#8B5CF6' }) }}>{p.tipo_pago}</span>
                         : <span style={{ fontSize: '11px', color: '#bbb' }}>—</span>}
                       {p.comprobante_path
                         ? <button onClick={() => verComprobante(p.comprobante_path)} style={{ border: 'none', background: 'none', color: '#3B82F6', cursor: 'pointer', fontSize: '12px' }}>Ver comprobante</button>
@@ -521,7 +523,11 @@ export default function Cobranza({ miRol, miAgente }) {
                   style={{ padding: '8px 12px', background: String(nuevoPago.monto).startsWith('-') ? '#FCEBEB' : '#fff', color: String(nuevoPago.monto).startsWith('-') ? '#A32D2D' : '#555', border: '0.5px solid #ddd', borderRadius: '8px', fontSize: '13px', cursor: 'pointer' }}>
                   +/−
                 </button>
-                <select value={nuevoPago.tipo} onChange={e => setNuevoPago(p => ({ ...p, tipo: e.target.value }))}
+                <select value={nuevoPago.tipo} onChange={e => {
+                  const tipo = e.target.value;
+                  // Al elegir Devolución el monto pasa a negativo.
+                  setNuevoPago(p => ({ ...p, tipo, monto: tipo === 'Devolución' && p.monto && !String(p.monto).startsWith('-') ? `-${p.monto}` : p.monto }));
+                }}
                   style={{ flex: 1, minWidth: '110px', padding: '8px 10px', border: '0.5px solid #ddd', borderRadius: '8px', fontSize: '13px', background: '#fff', color: nuevoPago.tipo ? '#1a1a2e' : '#999' }}>
                   <option value="">Tipo de pago</option>
                   {TIPOS_PAGO.map(t => <option key={t} value={t}>{t}</option>)}

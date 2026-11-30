@@ -72,7 +72,9 @@ export const construirLiquidacionPdf = async (d) => {
   // Con pagos tipo "Cotejo" la financiera ya está dentro de `pagado`: solo se desglosa del enganche.
   const totalPagos = cotejoIncluido ? pagado : r2(pagado + f1 + f2);
   const saldoNeto = r2(valorVenta - totalPagos);
-  const enganche = cotejoIncluido ? r2(pagado - cotejo.total) : pagado;
+  // Devoluciones al cliente (montos negativos): van en su propio renglón y no se restan del enganche.
+  const devolucion = r2((d.pagos || []).filter(p => p.tipo_pago === 'Devolución').reduce((t, p) => t + Number(p.monto || 0), 0));
+  const enganche = r2((cotejoIncluido ? pagado - cotejo.total : pagado) - devolucion);
   const firmantes = d.firmantes || { titulacion: '', tesorero: '' };
 
   const doc = new jsPDF('p', 'mm', 'letter');
@@ -144,7 +146,9 @@ export const construirLiquidacionPdf = async (d) => {
     y += 4;
   };
   fila(y, et.f1.toUpperCase(), fmtN(f1)); notaFinanciera(d.f1Autorizado, f1); y += 6;
-  fila(y, et.f2.toUpperCase(), fmtN(f2)); notaFinanciera(d.f2Autorizado, f2); y += 3;
+  fila(y, et.f2.toUpperCase(), fmtN(f2)); notaFinanciera(d.f2Autorizado, f2);
+  if (devolucion !== 0) { y += 6; fila(y, 'DEVOLUCIÓN AL CLIENTE', fmtN(devolucion)); }
+  y += 3;
   linea(y, L, R, 0.5); y += 5;
   fila(y, 'TOTAL PAGOS', fmtN(totalPagos), true); y += 2;
   linea(y, L, R, 0.3); y += 1; linea(y, L, R, 0.3);
