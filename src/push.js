@@ -15,8 +15,13 @@ function urlBase64ToUint8Array(base64String) {
   return outputArray;
 }
 
-// Una suscripción hecha con otra llave ya no sirve: hay que renovarla.
+// Una suscripción hecha con otra llave ya no sirve: hay que renovarla. Además se anota en el
+// dispositivo con qué llave se activó, porque no todos los navegadores permiten consultarlo.
+const MARCA_LLAVE = 'gemex_push_llave';
 function usaLlaveActual(sub) {
+  let marca = null;
+  try { marca = window.localStorage.getItem(MARCA_LLAVE); } catch (e) { /* sin almacenamiento */ }
+  if (marca !== VAPID_PUBLIC_KEY) return false;
   const k = sub?.options?.applicationServerKey;
   if (!k) return true;
   const usada = new Uint8Array(k);
@@ -53,35 +58,36 @@ export async function activarNotificaciones(supabase, correo) {
   }
   if (!correoFinal) return { ok: false, error: 'No se pudo identificar tu correo — intenta cerrar sesión y volver a entrar.' };
 
-  const reg = await navigator.serviceWorker.register('/service-worker.js');
-  await navigator.serviceWorker.ready;
+  try {
+    const reg = await navigator.serviceWorker.register('/service-worker.js');
+    await navigator.serviceWorker.ready;
 
-  const permiso = await Notification.requestPermission();
-  if (permiso !== 'granted') return { ok: false, error: 'No se concedió el permiso de notificaciones.' };
+    const permiso = await Notification.requestPermission();
+    if (permiso !== 'granted') return { ok: false, error: 'No se concedió el permiso de notificaciones.' };
 
-  let sub = await reg.pushManager.getSubscription();
-  if (sub && !usaLlaveActual(sub)) {
-    await supabase.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
-    await sub.unsubscribe();
-    sub = null;
-  }
-  if (!sub) {
-    sub = await reg.pushManager.subscribe({
+    // Siempre se crea una suscripción nueva: reutilizar una anterior podía dejarla ligada a otra llave.
+    const anterior = await reg.pushManager.getSubscription();
+    if (anterior) await anterior.unsubscribe();
+    const sub = await reg.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
     });
+    const subJson = sub.toJSON();
+
+    const { error } = await supabase.from('push_subscriptions').upsert({
+      agente_correo: correoFinal,
+      endpoint: subJson.endpoint,
+      p256dh: subJson.keys.p256dh,
+      auth: subJson.keys.auth,
+    }, { onConflict: 'endpoint' });
+    if (error) return { ok: false, error: error.message };
+
+    if (anterior && anterior.endpoint !== subJson.endpoint) await supabase.from('push_subscriptions').delete().eq('endpoint', anterior.endpoint);
+    try { window.localStorage.setItem(MARCA_LLAVE, VAPID_PUBLIC_KEY); } catch (e) { /* sin almacenamiento */ }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e?.message || 'No se pudo activar. Cierra el CRM, ábrelo de nuevo e inténtalo otra vez.' };
   }
-  const subJson = sub.toJSON();
-
-  const { error } = await supabase.from('push_subscriptions').upsert({
-    agente_correo: correoFinal,
-    endpoint: subJson.endpoint,
-    p256dh: subJson.keys.p256dh,
-    auth: subJson.keys.auth,
-  }, { onConflict: 'endpoint' });
-
-  if (error) return { ok: false, error: error.message };
-  return { ok: true };
 }
 
 export async function desactivarNotificaciones(supabase) {
