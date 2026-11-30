@@ -147,7 +147,7 @@ export const construirLiquidacionPdf = async (d) => {
   };
   fila(y, et.f1.toUpperCase(), fmtN(f1)); notaFinanciera(d.f1Autorizado, f1); y += 6;
   fila(y, et.f2.toUpperCase(), fmtN(f2)); notaFinanciera(d.f2Autorizado, f2);
-  if (devolucion !== 0) { y += 6; fila(y, 'DEVOLUCIÓN AL CLIENTE', fmtN(devolucion)); }
+  if (devolucion !== 0) { y += 6; fila(y, 'DEVOLUCIÓN', fmtN(devolucion)); }
   y += 3;
   linea(y, L, R, 0.5); y += 5;
   fila(y, 'TOTAL PAGOS', fmtN(totalPagos), true); y += 2;
