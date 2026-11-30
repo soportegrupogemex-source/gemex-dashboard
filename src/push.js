@@ -2,7 +2,9 @@
 // para verificar que las notificaciones vengan realmente de nuestro
 // servidor. La llave privada correspondiente vive SOLO en el Edge
 // Function de Supabase (nunca en el frontend).
-const VAPID_PUBLIC_KEY = 'BBgaHWCPPykyGv-xLS2Kobesqn4RIOXin8-JXzvpyRta4zYH2lbkvDCaJNrCgnywpQ6uLNhW8kye9clxOI2JSwQ';
+// Debe ser la misma que PUSH_VAPID_PUBLIC_KEY del Edge Function: si no coinciden, el servicio de
+// notificaciones rechaza los envíos (VapidPkHashMismatch).
+const VAPID_PUBLIC_KEY = 'BPMetmcm0_FjXccItgpISkwxHwMREVTEBPsT18jkl8S_B_kDha2JwxtLxOz2-sgfQa6YtynOukOcvtKtJDI63lA';
 
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -11,6 +13,15 @@ function urlBase64ToUint8Array(base64String) {
   const outputArray = new Uint8Array(rawData.length);
   for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
   return outputArray;
+}
+
+// Una suscripción hecha con otra llave ya no sirve: hay que renovarla.
+function usaLlaveActual(sub) {
+  const k = sub?.options?.applicationServerKey;
+  if (!k) return true;
+  const usada = new Uint8Array(k);
+  const actual = urlBase64ToUint8Array(VAPID_PUBLIC_KEY);
+  return usada.length === actual.length && usada.every((b, i) => b === actual[i]);
 }
 
 // FIX: true si el navegador/dispositivo soporta push (en iOS solo
@@ -24,7 +35,7 @@ export async function estaSuscrito() {
   const reg = await navigator.serviceWorker.getRegistration();
   if (!reg) return false;
   const sub = await reg.pushManager.getSubscription();
-  return !!sub;
+  return !!sub && usaLlaveActual(sub);
 }
 
 // FIX: pide permiso, se suscribe, y guarda la suscripción ligada al
@@ -49,6 +60,11 @@ export async function activarNotificaciones(supabase, correo) {
   if (permiso !== 'granted') return { ok: false, error: 'No se concedió el permiso de notificaciones.' };
 
   let sub = await reg.pushManager.getSubscription();
+  if (sub && !usaLlaveActual(sub)) {
+    await supabase.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+    await sub.unsubscribe();
+    sub = null;
+  }
   if (!sub) {
     sub = await reg.pushManager.subscribe({
       userVisibleOnly: true,
