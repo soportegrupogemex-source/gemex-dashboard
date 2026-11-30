@@ -26,6 +26,7 @@ import ObraTorres from './ObraTorres';
 import Programa from './Programa';
 import ObraDashboard from './ObraDashboard';
 import ObraRequisiciones from './ObraRequisiciones';
+import AvisosCRM from './AvisosCRM';
 // Iconos de línea (lucide-react) en lugar de emojis en todo el sidebar.
 import {
   Trophy, Contact, Briefcase, Building2, Users, Folder,
@@ -809,6 +810,7 @@ function App() {
         </main>
       </div>
       {showAviso && <AvisoPrivacidadModal onClose={() => setShowAviso(false)} />}
+      <AvisosCRM correo={miAgente?.correo} onIr={setActivePage} />
     </div>
   );
 }
