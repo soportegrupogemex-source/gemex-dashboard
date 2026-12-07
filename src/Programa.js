@@ -184,6 +184,100 @@ function ListaFrentes({ onAbrir }) {
 }
 
 // ---------------------------------------------------------------- Detalle de un frente
+// Copia partidas de otra etapa del mismo frente (Cimentación -> Planta baja -> Nivel 1...).
+function ModalCopiarPartidas({ destino, etapas, partidas, categoriaInicial, puedeCompras, onCerrar, onCopiado }) {
+  const origenes = etapas.filter(e => e.id !== destino.id && partidas.some(p => p.etapa_id === e.id));
+  const [origenId, setOrigenId] = useState(origenes.length ? origenes[origenes.length - 1].id : '');
+  const [cats, setCats] = useState(() => new Set(categoriaInicial ? [categoriaInicial] : CATEGORIAS.map(c => c.id)));
+  const [conCantidad, setConCantidad] = useState(true);
+  const [conProveedor, setConProveedor] = useState(true);
+  const [sel, setSel] = useState(new Set());
+  const [guardando, setGuardando] = useState(false);
+  const clave = (p) => `${p.categoria}|${(p.descripcion || '').trim().toLowerCase()}`;
+  const yaEstan = useMemo(() => new Set(partidas.filter(p => p.etapa_id === destino.id).map(clave)), [partidas, destino.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lista = useMemo(() => partidas.filter(p => p.etapa_id === origenId && cats.has(p.categoria)).sort((a, b) => a.orden - b.orden), [partidas, origenId, cats]);
+  // Al cambiar de origen o categorías se marcan todas, menos las que ya están en la etapa destino.
+  useEffect(() => { setSel(new Set(lista.filter(p => !yaEstan.has(clave(p))).map(p => p.id))); }, [lista, yaEstan]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toggle = (set, setter, v) => { const n = new Set(set); if (n.has(v)) n.delete(v); else n.add(v); setter(n); };
+  const elegidas = lista.filter(p => sel.has(p.id));
+  const totalPres = elegidas.reduce((s, p) => s + (conCantidad ? Number(p.cantidad || 0) * Number(p.precio || 0) : 0), 0);
+
+  const copiar = async () => {
+    if (!elegidas.length) return;
+    setGuardando(true);
+    const { data: { user } } = await supabase.auth.getUser();
+    let orden = partidas.filter(p => p.etapa_id === destino.id).reduce((m, p) => Math.max(m, p.orden || 0), 0);
+    const filas = elegidas.map(p => ({
+      etapa_id: destino.id, categoria: p.categoria, grupo: p.grupo, descripcion: p.descripcion, unidad: p.unidad,
+      precio: p.precio, cantidad: conCantidad ? p.cantidad : 0, orden: ++orden, creado_por: user?.email || null,
+      ...(puedeCompras && conProveedor && p.proveedor_id ? { proveedor_id: p.proveedor_id } : {}),
+    }));
+    const { error } = await supabase.from('prog_partidas').insert(filas);
+    setGuardando(false);
+    if (error) { alert('No se pudieron copiar: ' + error.message); return; }
+    onCopiado(filas.length);
+  };
+
+  const origen = etapas.find(e => e.id === origenId);
+  let catPrev = '';
+  return (
+    <div onClick={onCerrar} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 2000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 14, padding: 20, width: '100%', maxWidth: 640, maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ fontSize: 16, fontWeight: 700, color: '#1a1a2e', marginBottom: 4 }}>Copiar partidas a {destino.nombre}</div>
+        <div style={{ fontSize: 12, color: '#888', marginBottom: 12 }}>Elige de qué etapa copiar y qué partidas. Después puedes ajustar cantidades y precios en {destino.nombre}.</div>
+        {origenes.length === 0 ? <div style={{ fontSize: 13, color: '#888', marginBottom: 12 }}>No hay otra etapa con partidas para copiar.</div> : (<>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 10 }}>
+            <div>
+              <label style={{ fontSize: 12, color: '#555', display: 'block', marginBottom: 4 }}>Copiar desde</label>
+              <select value={origenId} onChange={e => setOrigenId(e.target.value)} style={{ ...inp, padding: '7px 10px', minWidth: 200 }}>
+                {origenes.map(e => <option key={e.id} value={e.id}>{e.nombre} ({partidas.filter(p => p.etapa_id === e.id).length} partidas)</option>)}
+              </select>
+            </div>
+            <label style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={conCantidad} onChange={e => setConCantidad(e.target.checked)} /> Copiar cantidades (si no, quedan en 0)</label>
+            {puedeCompras && <label style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={conProveedor} onChange={e => setConProveedor(e.target.checked)} /> Copiar proveedor asignado</label>}
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+            {CATEGORIAS.map(c => {
+              const n = partidas.filter(p => p.etapa_id === origenId && p.categoria === c.id).length;
+              const on = cats.has(c.id);
+              return <button key={c.id} type="button" onClick={() => toggle(cats, setCats, c.id)} disabled={!n}
+                style={{ ...btn, padding: '5px 10px', background: on && n ? '#1a1a2e' : '#fff', color: on && n ? '#fff' : (n ? '#555' : '#bbb'), border: on && n ? 'none' : btn.border }}>{c.label} {n}</button>;
+            })}
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, marginBottom: 6 }}>
+            <span style={{ color: '#555' }}>{elegidas.length} de {lista.length} seleccionadas{conCantidad && elegidas.length ? ` · presupuesto ${$(totalPres)}` : ''}</span>
+            <span style={{ display: 'flex', gap: 6 }}>
+              <button type="button" onClick={() => setSel(new Set(lista.map(p => p.id)))} style={{ ...btn, padding: '3px 8px', fontSize: 11 }}>Todas</button>
+              <button type="button" onClick={() => setSel(new Set())} style={{ ...btn, padding: '3px 8px', fontSize: 11 }}>Ninguna</button>
+            </span>
+          </div>
+          <div style={{ overflowY: 'auto', border: '0.5px solid #e0e0e0', borderRadius: 8, flex: 1, minHeight: 120 }}>
+            {lista.length === 0 && <div style={{ padding: 12, fontSize: 12, color: '#888' }}>{origen?.nombre} no tiene partidas en las categorías elegidas.</div>}
+            {lista.map(p => {
+              const cab = p.categoria !== catPrev; catPrev = p.categoria;
+              const repetida = yaEstan.has(clave(p));
+              return (
+                <React.Fragment key={p.id}>
+                  {cab && <div style={{ padding: '6px 10px', fontSize: 11, fontWeight: 700, color: '#555', background: '#f6f6f6' }}>{CATEGORIAS.find(c => c.id === p.categoria)?.label}</div>}
+                  <label style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '5px 10px', fontSize: 12, borderTop: '0.5px solid #f3f3f3', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={sel.has(p.id)} onChange={() => toggle(sel, setSel, p.id)} />
+                    <span style={{ flex: 1, minWidth: 0 }}>{p.grupo ? <span style={{ color: '#999' }}>{p.grupo} · </span> : null}{p.descripcion}{repetida && <span style={{ marginLeft: 6, fontSize: 10, color: '#B45309', background: '#FFF4E5', padding: '1px 6px', borderRadius: 10 }}>ya está en {destino.nombre}</span>}</span>
+                    <span style={{ color: '#888', whiteSpace: 'nowrap' }}>{conCantidad ? `${Number(p.cantidad)} ${p.unidad || ''} × ` : ''}{$(p.precio)}</span>
+                  </label>
+                </React.Fragment>
+              );
+            })}
+          </div>
+        </>)}
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 14 }}>
+          <button onClick={onCerrar} style={btn}>Cancelar</button>
+          <button onClick={copiar} disabled={guardando || !elegidas.length} style={{ ...btn, background: '#1a1a2e', color: '#fff', border: 'none' }}>{guardando ? 'Copiando...' : `Copiar ${elegidas.length} ${elegidas.length === 1 ? 'partida' : 'partidas'}`}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ModalAmpliacion({ etapa, ejecutado, onCerrar, onListo }) {
   const [monto, setMonto] = useState('');
   const [motivo, setMotivo] = useState('');
@@ -234,6 +328,7 @@ function DetalleFrente({ frente, onVolver }) {
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const [modalAmp, setModalAmp] = useState(null);
+  const [copiarA, setCopiarA] = useState(null); // { etapa, categoria? }
   const [cerradas, setCerradas] = useState({});
   const [nuevaEtapa, setNuevaEtapa] = useState('');
   const [nuevaSemana, setNuevaSemana] = useState({ etiqueta: '', fecha: '' });
@@ -434,6 +529,7 @@ function DetalleFrente({ frente, onVolver }) {
                   <td style={{ ...td, textAlign: 'right' }}>
                     <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                       {e.estatus === 'presupuesto' && puedeAbrir && <button onClick={() => abrirEtapa(e)} style={{ ...btn, background: '#1a1a2e', color: '#fff', border: 'none' }}>Abrir etapa</button>}
+                      {e.estatus !== 'cerrada' && puedeCargar && porEtapa.some(o => o.id !== e.id && o.ps.length > 0) && <button onClick={() => setCopiarA({ etapa: e })} style={btn}>Copiar partidas</button>}
                       {e.estatus === 'presupuesto' && puedeCargar && e.ps.length === 0 && <button onClick={() => eliminarEtapa(e)} style={btn}>Eliminar</button>}
                       {e.estatus === 'abierta' && puedePedir && e.ejc > 0 && !pendientes.some(a => a.etapa_id === e.id) && <button onClick={() => setModalAmp(e)} style={btn}>Pedir más presupuesto</button>}
                       {e.estatus === 'abierta' && puedeAbrir && <button onClick={() => cerrarEtapa(e)} style={btn}>Cerrar</button>}
@@ -694,7 +790,7 @@ function DetalleFrente({ frente, onVolver }) {
                       </tbody>
                     </table>
                   </div>
-                  {editaPres && <div style={{ padding: '8px 14px' }}><button onClick={() => agregarPartida(e, cat.id)} style={btn}>Agregar partida</button></div>}
+                  {editaPres && <div style={{ padding: '8px 14px', display: 'flex', gap: 8, flexWrap: 'wrap' }}><button onClick={() => agregarPartida(e, cat.id)} style={btn}>Agregar partida</button>{porEtapa.some(o => o.id !== e.id && o.ps.some(p => p.categoria === cat.id)) && <button onClick={() => setCopiarA({ etapa: e, categoria: cat.id })} style={btn}>Copiar de otra etapa</button>}</div>}
                 </div>
               )}
             </div>
@@ -717,6 +813,10 @@ function DetalleFrente({ frente, onVolver }) {
         ))}
       </div>
       {tab === 'resumen' ? resumenTab : tab === 'gantt' ? ganttTab : hojaCategoria(CATEGORIAS.find(c => c.id === tab))}
+      {copiarA && (
+        <ModalCopiarPartidas destino={copiarA.etapa} etapas={etapas} partidas={partidas} categoriaInicial={copiarA.categoria} puedeCompras={puedeCompras}
+          onCerrar={() => setCopiarA(null)} onCopiado={() => { setCopiarA(null); cargar(); }} />
+      )}
       {modalAmp && (
         <ModalAmpliacion etapa={modalAmp} ejecutado={modalAmp.ejc} onCerrar={() => setModalAmp(null)}
           onListo={(monto, motivo) => { avisar(['Gerente de Construcción', 'Super Admin'], 'Ampliación de presupuesto por autorizar', `${frente.nombre} · ${modalAmp.nombre} · ${$(monto)} · ${motivo}`); setModalAmp(null); cargar(); }} />
