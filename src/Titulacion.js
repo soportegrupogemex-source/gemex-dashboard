@@ -76,6 +76,7 @@ export default function Titulacion({ miRol, miAgente }) {
   const [tiposCompra, setTiposCompra] = useState({});
   const [desarrolloSel, setDesarrolloSel] = useState('');
   const [etapaSel, setEtapaSel] = useState('');
+  const [buscar, setBuscar] = useState('');
   // Contado enviado a Titulación antes de poder titularse: "Por liberar".
   const [porLiberar, setPorLiberar] = useState({});
   // Lo libera Admin/Tesorería en Expedientes. Mientras tanto Titulación lo ve pero no avanza.
@@ -178,6 +179,11 @@ export default function Titulacion({ miRol, miAgente }) {
   const unidadesSinEtapa = unidades.filter(u => {
     if (ROLES_GERENTE.includes(miRol) && !idsPermitidos.includes(u.desarrollo_id)) return false;
     if (desarrolloSel && u.desarrollo_nombre !== desarrolloSel) return false;
+    if (buscar.trim()) {
+      const q = buscar.trim().toLowerCase();
+      const texto = `${compradores[u.id] || ''} ${u.desarrollo_nombre || ''} ${u.numero || ''}`.toLowerCase();
+      if (!texto.includes(q)) return false;
+    }
     if (cotejoSel === 'cotejadas' && !liquidacionesCobranza[u.id]) return false;
     if (cotejoSel === 'sin_cotejar' && liquidacionesCobranza[u.id]) return false;
     return true;
@@ -368,6 +374,8 @@ export default function Titulacion({ miRol, miAgente }) {
 
       {vista === 'seguimiento' && (<>
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <input placeholder='Buscar por cliente, desarrollo o unidad...' value={buscar} onChange={e => setBuscar(e.target.value)}
+          style={{ width: isMobile ? '100%' : '280px', padding: '10px 12px', border: '0.5px solid #ddd', borderRadius: '8px', fontSize: '13px', boxSizing: 'border-box', background: '#fff' }} />
         <select value={desarrolloSel} onChange={e => setDesarrolloSel(e.target.value)}
           style={{ padding: '8px 12px', border: '0.5px solid #ddd', borderRadius: '8px', fontSize: '13px', background: '#fff' }}>
           <option value=''>Todos los proyectos</option>
