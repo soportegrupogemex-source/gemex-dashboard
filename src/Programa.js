@@ -127,7 +127,7 @@ function ModalFrente({ onCerrar, onCreado }) {
 function ListaFrentes({ onAbrir }) {
   const puede = usePuede();
   const [frentes, setFrentes] = useState(null);
-  const [datos, setDatos] = useState({ etapas: [], partidas: [], ejec: [] });
+  const [datos, setDatos] = useState({ etapas: [], partidas: [], ejec: [], cargos: [] });
   const [error, setError] = useState('');
   const [nuevo, setNuevo] = useState(false);
 
@@ -141,7 +141,8 @@ function ListaFrentes({ onAbrir }) {
       if (fr.error) throw fr.error;
       let ejec = [];
       for (const lote of trozos(pa.map(p => p.id), 120)) ejec = ejec.concat(await traerTodo(() => supabase.from('prog_ejecucion').select('partida_id, unidades, precio').in('partida_id', lote).order('id')));
-      setFrentes(fr.data || []); setDatos({ etapas: et, partidas: pa, ejec });
+      const cargos = await traerTodo(() => supabase.from('obra_requisicion_cargos').select('prog_partida_id, monto, obra_requisiciones!inner(estatus)').not('prog_partida_id', 'is', null).order('id')).catch(() => []);
+      setFrentes(fr.data || []); setDatos({ etapas: et, partidas: pa, ejec, cargos });
     } catch (e) { setError(e.message || String(e)); }
   }, []);
   useEffect(() => { cargar(); }, [cargar]);
@@ -153,7 +154,8 @@ function ListaFrentes({ onAbrir }) {
     const pm = new Map(ps.map(p => [p.id, p]));
     const pres = ps.reduce((s, p) => s + Number(p.cantidad) * Number(p.precio), 0);
     const ejc = datos.ejec.reduce((s, r) => { const p = pm.get(r.partida_id); return p ? s + Number(r.unidades) * Number(r.precio ?? p.precio) : s; }, 0);
-    return { etapas: et.length, abiertas: et.filter(e => e.estatus === 'abierta').length, pres, ejc };
+    const pagado = datos.cargos.reduce((s, k) => (pm.has(k.prog_partida_id) && k.obra_requisiciones?.estatus === 'pagada' ? s + Number(k.monto || 0) : s), 0);
+    return { etapas: et.length, abiertas: et.filter(e => e.estatus === 'abierta').length, pres, ejc, pagado };
   };
 
   if (error) return <div style={{ color: '#C0392B', fontSize: 13 }}>No se pudo cargar el programa: {error}. Si es la primera vez, falta aplicar la estructura en la base de datos.</div>;
@@ -174,8 +176,9 @@ function ListaFrentes({ onAbrir }) {
               </div>
               <div style={{ display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
                 <div style={{ fontSize: 12, color: '#888' }}>{r.etapas} {r.etapas === 1 ? 'etapa' : 'etapas'} · {r.abiertas} {r.abiertas === 1 ? 'abierta' : 'abiertas'}</div>
-                <div style={{ fontSize: 12 }}><span style={{ color: '#888' }}>Presupuesto</span> <strong>{$(r.pres)}</strong></div>
-                <div style={{ fontSize: 12 }}><span style={{ color: '#888' }}>Ejecutado</span> <strong>{$(r.ejc)}</strong> <span style={{ color: '#888' }}>({pct(r.ejc, r.pres)}%)</span></div>
+                <div style={{ fontSize: 12 }}><span style={{ color: '#888' }}>Programado</span> <strong>{$(r.pres)}</strong></div>
+                <div style={{ fontSize: 12 }}><span style={{ color: '#888' }}>Avanzado</span> <strong>{$(r.ejc)}</strong> <span style={{ color: '#888' }}>({pct(r.ejc, r.pres)}%)</span></div>
+                <div style={{ fontSize: 12 }}><span style={{ color: '#888' }}>Pagado</span> <strong>{$(r.pagado)}</strong></div>
                 <div style={{ fontSize: 12 }}><span style={{ color: '#888' }}>Por devengar</span> <strong style={{ color: r.pres - r.ejc < 0 ? '#C0392B' : undefined }}>{$(r.pres - r.ejc)}</strong></div>
               </div>
             </div>
@@ -506,10 +509,11 @@ function DetalleFrente({ frente, onVolver }) {
 
   // ---------------- RESUMEN
   const pendientes = amp.filter(a => a.estatus === 'solicitada');
+  const totPagado = partidas.reduce((a, p) => a + pagadoP(p), 0);
   const resumenTab = (
     <div>
-      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr 1fr' : 'repeat(4, 1fr)', gap: 10, marginBottom: 16, maxWidth: 760 }}>
-        {[['Presupuesto', $(total.pres)], ['Ejecutado', $(total.ejc)], ['Por devengar', $(total.pres - total.ejc)], ['Avance', `${pct(total.ejc, total.pres)}%`]].map(([l, v]) => (
+      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr 1fr' : 'repeat(5, 1fr)', gap: 10, marginBottom: 16, maxWidth: 980 }}>
+        {[['Programado', $(total.pres)], ['Avanzado', `${$(total.ejc)} · ${pct(total.ejc, total.pres)}%`], ['Pagado', $(totPagado)], ['Por devengar', $(total.pres - total.ejc)], ['Avanzado sin pagar', $(total.ejc - totPagado)]].map(([l, v]) => (
           <div key={l} style={{ background: '#fff', border: '0.5px solid #e0e0e0', borderRadius: 10, padding: '10px 14px' }}>
             <div style={{ fontSize: 11, color: '#888' }}>{l}</div>
             <div style={{ fontSize: 18, fontWeight: 700, color: '#1a1a2e' }}>{v}</div>
@@ -536,9 +540,9 @@ function DetalleFrente({ frente, onVolver }) {
 
       <div style={{ fontSize: 13, fontWeight: 600, color: '#1a1a2e', marginBottom: 8 }}>Etapas</div>
       <div style={{ overflowX: 'auto', border: '0.5px solid #e0e0e0', borderRadius: 10, background: '#fff', marginBottom: 10 }}>
-        <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 760 }}>
+        <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 900 }}>
           <thead><tr>
-            <th style={{ ...th, textAlign: 'left' }}>Etapa</th><th style={{ ...th, textAlign: 'left' }}>Estado</th><th style={th}>Presupuesto</th><th style={th}>Tope</th><th style={th}>Ejecutado</th><th style={th} title="Presupuesto menos lo ejecutado">Por devengar</th><th style={th}>Pagado</th><th style={th} title="Tope menos lo ejecutado">Disponible del tope</th><th style={th}>Avance</th><th style={th}></th>
+            <th style={{ ...th, textAlign: 'left' }}>Etapa</th><th style={{ ...th, textAlign: 'left' }}>Estado</th><th style={th}>Programado</th><th style={th}>Tope</th><th style={th}>Avanzado</th><th style={th}>Pagado</th><th style={th} title="Programado menos lo avanzado">Por devengar</th><th style={th} title="Avanzado que todavía no se paga">Avanzado sin pagar</th><th style={th} title="Tope menos lo ejecutado">Disponible del tope</th><th style={th}>Avance</th><th style={th}></th>
           </tr></thead>
           <tbody>
             {porEtapa.map(e => {
@@ -551,8 +555,9 @@ function DetalleFrente({ frente, onVolver }) {
                   <td style={td}>{$(e.pres)}</td>
                   <td style={td}>{e.tope === null ? '—' : $(e.tope)}{e.ampliado > 0 && <div style={{ fontSize: 10, color: '#888' }}>incluye {$(e.ampliado)} de ampliación</div>}</td>
                   <td style={td}>{$(e.ejc)}</td>
-                  <td style={{ ...td, fontWeight: 600, color: e.pres - e.ejc < 0 ? '#C0392B' : undefined }}>{$(e.pres - e.ejc)}</td>
                   <td style={td}>{$(e.pagado)}</td>
+                  <td style={{ ...td, fontWeight: 600, color: e.pres - e.ejc < 0 ? '#C0392B' : undefined }}>{$(e.pres - e.ejc)}</td>
+                  <td style={td}>{$(e.ejc - e.pagado)}</td>
                   <td style={td}>{$(base - e.ejc)}</td>
                   <td style={td}>{pct(e.ejc, base)}%</td>
                   <td style={{ ...td, textAlign: 'right' }}>
@@ -568,7 +573,7 @@ function DetalleFrente({ frente, onVolver }) {
                 </tr>
               );
             })}
-            {porEtapa.length === 0 && <tr><td colSpan={10} style={{ ...td, textAlign: 'left', color: '#888', padding: 14 }}>Sin etapas. Agrega la primera abajo.</td></tr>}
+            {porEtapa.length === 0 && <tr><td colSpan={11} style={{ ...td, textAlign: 'left', color: '#888', padding: 14 }}>Sin etapas. Agrega la primera abajo.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -579,11 +584,11 @@ function DetalleFrente({ frente, onVolver }) {
         </div>
       )}
 
-      <div style={{ fontSize: 13, fontWeight: 600, color: '#1a1a2e', marginBottom: 8 }}>Presupuesto y ejecución por categoría</div>
+      <div style={{ fontSize: 13, fontWeight: 600, color: '#1a1a2e', marginBottom: 8 }}>Programado, avanzado y pagado por categoría</div>
       <div style={{ overflowX: 'auto', border: '0.5px solid #e0e0e0', borderRadius: 10, background: '#fff', marginBottom: 10 }}>
         <table style={{ borderCollapse: 'collapse', minWidth: 740 + semanas.length * 100 }}>
           <thead><tr>
-            <th style={{ ...th, ...sticky, background: '#f6f6f6', minWidth: 140 }}>Categoría</th><th style={th}>Presupuesto</th><th style={th}>%</th><th style={th}>Ejecutado</th><th style={th}>Por devengar</th><th style={th}>Pagado</th>
+            <th style={{ ...th, ...sticky, background: '#f6f6f6', minWidth: 140 }}>Categoría</th><th style={th}>Programado</th><th style={th}>%</th><th style={th}>Avanzado</th><th style={th}>Pagado</th><th style={th}>Por devengar</th>
             {semanas.map(s => <th key={s.id} style={th}>{s.etiqueta}<div style={{ fontWeight: 400, color: '#999' }}>{fechaCorta(s.fecha)}</div></th>)}
           </tr></thead>
           <tbody>
@@ -593,14 +598,14 @@ function DetalleFrente({ frente, onVolver }) {
               return (
                 <tr key={c.id}>
                   <td style={{ ...td, ...sticky }}>{c.label}</td>
-                  <td style={td}>{$(pres)}</td><td style={td}>{pct(pres, total.pres)}%</td><td style={td}>{$(ps.reduce((s, p) => s + ejecP(p), 0))}</td><td style={td}>{$(pres - ps.reduce((s, p) => s + ejecP(p), 0))}</td><td style={td}>{$(ps.reduce((s, p) => s + pagadoP(p), 0))}</td>
+                  <td style={td}>{$(pres)}</td><td style={td}>{pct(pres, total.pres)}%</td><td style={td}>{$(ps.reduce((s, p) => s + ejecP(p), 0))}</td><td style={td}>{$(ps.reduce((s, p) => s + pagadoP(p), 0))}</td><td style={td}>{$(pres - ps.reduce((s, p) => s + ejecP(p), 0))}</td>
                   {semanas.map(s => <td key={s.id} style={td}>{$(ps.reduce((a, p) => a + valor(p, s.id), 0))}</td>)}
                 </tr>
               );
             })}
             <tr>
               <td style={{ ...td, ...sticky, fontWeight: 700 }}>Total</td>
-              <td style={{ ...td, fontWeight: 700 }}>{$(total.pres)}</td><td style={td}>100%</td><td style={{ ...td, fontWeight: 700 }}>{$(total.ejc)}</td><td style={{ ...td, fontWeight: 700 }}>{$(total.pres - total.ejc)}</td><td style={{ ...td, fontWeight: 700 }}>{$(partidas.reduce((a, p) => a + pagadoP(p), 0))}</td>
+              <td style={{ ...td, fontWeight: 700 }}>{$(total.pres)}</td><td style={td}>100%</td><td style={{ ...td, fontWeight: 700 }}>{$(total.ejc)}</td><td style={{ ...td, fontWeight: 700 }}>{$(totPagado)}</td><td style={{ ...td, fontWeight: 700 }}>{$(total.pres - total.ejc)}</td>
               {semanas.map(s => <td key={s.id} style={{ ...td, fontWeight: 700 }}>{$(partidas.reduce((a, p) => a + valor(p, s.id), 0))}</td>)}
             </tr>
             {semanas.length > 0 && (() => {
@@ -610,7 +615,7 @@ function DetalleFrente({ frente, onVolver }) {
               return (
                 <>
                   <tr>
-                    <td style={{ ...td, ...sticky, color: '#555' }}>Real acumulado</td>{vacias}{vacias}{vacias}{vacias}{vacias}
+                    <td style={{ ...td, ...sticky, color: '#555' }}>Avanzado acumulado</td>{vacias}{vacias}{vacias}{vacias}{vacias}
                     {acums.map((v, i) => <td key={semanas[i].id} style={{ ...td, color: '#555' }}>{$(v)}</td>)}
                   </tr>
                   <tr>
@@ -755,6 +760,7 @@ function DetalleFrente({ frente, onVolver }) {
           const ps = e.ps.filter(p => p.categoria === cat.id);
           const pres = ps.reduce((s, p) => s + presP(p), 0);
           const ejc = ps.reduce((s, p) => s + ejecP(p), 0);
+          const pag = ps.reduce((s, p) => s + pagadoP(p), 0);
           const editaPres = puedeCargar && e.estatus !== 'cerrada';
           const editaEj = puedeEjec && e.estatus === 'abierta';
           const plegada = cerradas[`${e.id}-${cat.id}`];
@@ -766,7 +772,7 @@ function DetalleFrente({ frente, onVolver }) {
                   <span style={{ fontSize: 14, fontWeight: 600 }}>{e.nombre}</span><Chip estatus={e.estatus} />
                 </div>
                 <div style={{ textAlign: 'right' }}>
-                  <div style={{ fontSize: 12, opacity: 0.9 }}>{cat.label}: presupuesto {$(pres)} · ejecutado {$(ejc)} · por devengar {$(pres - ejc)} · {ps.length} {ps.length === 1 ? 'partida' : 'partidas'}</div>
+                  <div style={{ fontSize: 12, opacity: 0.9 }}>{cat.label}: programado {$(pres)} · avanzado {$(ejc)} · pagado {$(pag)} · por devengar {$(pres - ejc)} · {ps.length} {ps.length === 1 ? 'partida' : 'partidas'}</div>
                   <Testigo por={e.ult_act_por} en={e.ult_act_en} claro />
                 </div>
               </div>
@@ -777,9 +783,9 @@ function DetalleFrente({ frente, onVolver }) {
                       <thead>
                         <tr>
                           <th style={{ ...th, ...sticky, background: '#f6f6f6', minWidth: 230 }} rowSpan={2}>Descripción</th>
-                          <th style={th} rowSpan={2}>Unidad</th><th style={th} rowSpan={2}>Precio</th><th style={th} rowSpan={2}>Cantidad</th><th style={th} rowSpan={2}>Presupuesto</th><th style={{ ...th, textAlign: 'left' }} rowSpan={2}>Proveedor</th><th style={th} rowSpan={2}>Pagado</th>
+                          <th style={th} rowSpan={2}>Unidad</th><th style={th} rowSpan={2}>Precio</th><th style={th} rowSpan={2}>Cantidad</th><th style={th} rowSpan={2}>Programado</th><th style={{ ...th, textAlign: 'left' }} rowSpan={2}>Proveedor</th>
                           {semanas.map(s => <th key={s.id} style={{ ...th, textAlign: 'center', borderLeft: '0.5px solid #e0e0e0' }} colSpan={colsSem}>{s.etiqueta} <span style={{ fontWeight: 400, color: '#999' }}>{fechaCorta(s.fecha)}</span></th>)}
-                          <th style={th} rowSpan={2}>Ejecutado</th><th style={th} rowSpan={2} title="Presupuesto menos lo ejecutado">Por devengar</th>
+                          <th style={{ ...th, borderLeft: '0.5px solid #e0e0e0' }} rowSpan={2}>Avanzado</th><th style={th} rowSpan={2} title="Requisiciones pagadas cargadas a la partida">Pagado</th><th style={th} rowSpan={2} title="Programado menos lo avanzado">Por devengar</th><th style={th} rowSpan={2} title="Avanzado que todavía no se paga">Avanzado sin pagar</th>
                         </tr>
                         <tr>{semanas.map(s => (
                           <React.Fragment key={s.id}>
@@ -789,7 +795,7 @@ function DetalleFrente({ frente, onVolver }) {
                       </thead>
                       <tbody>
                         {ps.map(p => {
-                          const filaGrupo = p.grupo && p.grupo !== grupoPrev ? <tr key={`g-${p.id}`}><td colSpan={9 + semanas.length * colsSem} style={{ ...td, textAlign: 'left', fontSize: 11, fontWeight: 700, color: '#888', background: '#fafafa' }}>{p.grupo}</td></tr> : null;
+                          const filaGrupo = p.grupo && p.grupo !== grupoPrev ? <tr key={`g-${p.id}`}><td colSpan={10 + semanas.length * colsSem} style={{ ...td, textAlign: 'left', fontSize: 11, fontWeight: 700, color: '#888', background: '#fafafa' }}>{p.grupo}</td></tr> : null;
                           grupoPrev = p.grupo || '__';
                           return (
                             <React.Fragment key={p.id}>
@@ -812,7 +818,6 @@ function DetalleFrente({ frente, onVolver }) {
                                       </select>
                                     : <span style={{ fontSize: 11, color: '#555' }}>{provs.find(x => x.id === p.proveedor_id)?.nombre || '—'}</span>}
                                 </td>
-                                <td style={td} title={porPagarP(p) > 0 ? `Por pagar: ${$(porPagarP(p))}` : ''}>{pagadoP(p) ? $(pagadoP(p)) : '-'}{porPagarP(p) > 0 && <div style={{ fontSize: 10, color: '#1D4ED8' }}>por pagar {$(porPagarP(p))}</div>}</td>
                                 {semanas.map(s => {
                                   const r = ejPor.get(p.id)?.get(s.id);
                                   return (
@@ -823,19 +828,21 @@ function DetalleFrente({ frente, onVolver }) {
                                     </React.Fragment>
                                   );
                                 })}
-                                <td style={{ ...td, fontWeight: 600 }}>{$(ejecP(p))}</td>
+                                <td style={{ ...td, fontWeight: 600, borderLeft: '0.5px solid #f0f0f0' }}>{$(ejecP(p))}</td>
+                                <td style={td} title={porPagarP(p) > 0 ? `En trámite de pago: ${$(porPagarP(p))}` : ''}>{pagadoP(p) ? $(pagadoP(p)) : '-'}{porPagarP(p) > 0 && <div style={{ fontSize: 10, color: '#1D4ED8' }}>en trámite {$(porPagarP(p))}</div>}</td>
                                 <td style={{ ...td, color: presP(p) - ejecP(p) < 0 ? '#C0392B' : '#555' }}>{$(presP(p) - ejecP(p))}</td>
+                                <td style={{ ...td, color: '#555' }}>{ejecP(p) - pagadoP(p) ? $(ejecP(p) - pagadoP(p)) : '-'}</td>
                               </tr>
                             </React.Fragment>
                           );
                         })}
-                        {ps.length === 0 && <tr><td colSpan={9 + semanas.length * colsSem} style={{ ...td, textAlign: 'left', color: '#888', padding: 12 }}>Sin partidas en esta categoría.</td></tr>}
+                        {ps.length === 0 && <tr><td colSpan={10 + semanas.length * colsSem} style={{ ...td, textAlign: 'left', color: '#888', padding: 12 }}>Sin partidas en esta categoría.</td></tr>}
                         <tr>
-                          <td style={{ ...td, ...sticky, fontWeight: 700 }}>Total</td><td style={td}></td><td style={td}></td><td style={td}></td><td style={{ ...td, fontWeight: 700 }}>{$(pres)}</td><td style={td}></td><td style={{ ...td, fontWeight: 700 }}>{$(ps.reduce((a, p) => a + pagadoP(p), 0))}</td>
+                          <td style={{ ...td, ...sticky, fontWeight: 700 }}>Total</td><td style={td}></td><td style={td}></td><td style={td}></td><td style={{ ...td, fontWeight: 700 }}>{$(pres)}</td><td style={td}></td>
                           {semanas.map(s => (
                             <React.Fragment key={s.id}><td style={td}></td>{conPrecioSemana && <td style={td}></td>}<td style={{ ...td, fontWeight: 700 }}>{$(ps.reduce((a, p) => a + valor(p, s.id), 0))}</td></React.Fragment>
                           ))}
-                          <td style={{ ...td, fontWeight: 700 }}>{$(ejc)}</td><td style={{ ...td, fontWeight: 700, color: pres - ejc < 0 ? '#C0392B' : undefined }}>{$(pres - ejc)}</td>
+                          <td style={{ ...td, fontWeight: 700 }}>{$(ejc)}</td><td style={{ ...td, fontWeight: 700 }}>{$(pag)}</td><td style={{ ...td, fontWeight: 700, color: pres - ejc < 0 ? '#C0392B' : undefined }}>{$(pres - ejc)}</td><td style={{ ...td, fontWeight: 700 }}>{$(ejc - pag)}</td>
                         </tr>
                       </tbody>
                     </table>
