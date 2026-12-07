@@ -245,7 +245,7 @@ function DetalleFrente({ frente, onVolver }) {
       if (et.error) throw et.error; if (se.error) throw se.error;
       const ids = et.data.map(e => e.id);
       let ps = [], am = [], ej = [], cg = [];
-      const pr = await supabase.from('obra_proveedores').select('id, nombre, activo').order('nombre');
+      const pr = await supabase.from('obra_proveedores').select('id, nombre, activo, desarrollo_id').order('nombre');
       if (ids.length) {
         ps = await traerTodo(() => supabase.from('prog_partidas').select('*').in('etapa_id', ids).order('orden').order('created_at'));
         const a = await supabase.from('prog_ampliaciones').select('*').in('etapa_id', ids).order('solicitada_en', { ascending: false });
@@ -555,7 +555,7 @@ function DetalleFrente({ frente, onVolver }) {
                                 <td style={{ ...td, textAlign: 'left' }}>
                                   {puedeCompras && e.estatus !== 'cerrada'
                                     ? <select value={p.proveedor_id || ''} onChange={ev => asignarProveedor(p, ev.target.value)} style={{ ...inp, width: 140, padding: '3px 4px' }}>
-                                        <option value="">Sin proveedor</option>{provs.filter(x => x.activo || x.id === p.proveedor_id).map(x => <option key={x.id} value={x.id}>{x.nombre}</option>)}
+                                        <option value="">Sin proveedor</option>{provs.filter(x => x.id === p.proveedor_id || (x.activo && (!x.desarrollo_id || !frente.desarrollo_id || x.desarrollo_id === frente.desarrollo_id))).map(x => <option key={x.id} value={x.id}>{x.nombre}</option>)}
                                       </select>
                                     : <span style={{ fontSize: 11, color: '#555' }}>{provs.find(x => x.id === p.proveedor_id)?.nombre || '—'}</span>}
                                 </td>

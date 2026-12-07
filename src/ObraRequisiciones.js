@@ -91,38 +91,171 @@ function gruposDePartidas(cat, { desarrolloId } = {}) {
 }
 
 // -------------------------------------------------------------------- Proveedores
-function ModalProveedor({ prov, onCerrar, onGuardado }) {
-  const [f, setF] = useState({ nombre: prov?.nombre || '', rfc: prov?.rfc || '', contacto: prov?.contacto || '', telefono: prov?.telefono || '', correo: prov?.correo || '', notas: prov?.notas || '', activo: prov ? prov.activo : true });
+export const TIPOS_PROVEEDOR = ['Materiales', 'Mano de obra', 'Maquinaria', 'Subcontrato', 'Servicios', 'Otro'];
+// Los 3 primeros dígitos de la CLABE son el banco.
+const BANCOS_CLABE = {
+  '002': 'Banamex', '006': 'Bancomext', '009': 'Banobras', '012': 'BBVA', '014': 'Santander', '019': 'Banjercito', '021': 'HSBC',
+  '030': 'BanBajío', '036': 'Inbursa', '042': 'Mifel', '044': 'Scotiabank', '058': 'Banregio', '059': 'Invex', '060': 'Bansi',
+  '062': 'Afirme', '072': 'Banorte', '106': 'Bank of America', '127': 'Banco Azteca', '130': 'Compartamos', '132': 'Multiva',
+  '133': 'Actinver', '136': 'Intercam', '137': 'BanCoppel', '138': 'Ualá', '140': 'Consubanco', '145': 'Bbase', '147': 'Bankaool',
+  '152': 'Bancrea', '166': 'Banco del Bienestar', '638': 'Nu México', '646': 'STP', '722': 'Mercado Pago', '728': 'Spin by OXXO',
+};
+const soloDigitos = (s) => (s || '').replace(/\D/g, '');
+// Dígito verificador de la CLABE (pesos 3, 7, 1).
+const clabeValida = (c) => {
+  if (!/^\d{18}$/.test(c)) return false;
+  const suma = [...c.slice(0, 17)].reduce((t, d, i) => t + (Number(d) * [3, 7, 1][i % 3]) % 10, 0);
+  return (10 - (suma % 10)) % 10 === Number(c[17]);
+};
+const RFC_RE = /^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/;
+
+function ModalProveedor({ prov, puedeEditar, onCerrar, onGuardado }) {
+  const [f, setF] = useState({
+    desarrollo_id: prov ? (prov.desarrollo_id || 'todos') : '', nombre: prov?.nombre || '', rfc: prov?.rfc || '',
+    fiscal: prov ? prov.fiscal !== false : false, tipo: prov?.tipo || '',
+    banco: '', cuenta: '', clabe: '',
+    contacto: prov?.contacto || '', telefono: prov?.telefono || '', correo: prov?.correo || '', notas: prov?.notas || '', activo: prov ? prov.activo : true,
+  });
+  const [desarrollos, setDesarrollos] = useState([]);
+  const [archivo, setArchivo] = useState(null);
+  const [tieneBanco, setTieneBanco] = useState(false);
   const [guardando, setGuardando] = useState(false);
+  useEffect(() => {
+    supabase.from('desarrollos').select('id, nombre').order('nombre').then(({ data }) => setDesarrollos(data || []));
+    if (prov) supabase.from('obra_proveedores_banco').select('*').eq('proveedor_id', prov.id).maybeSingle().then(({ data }) => {
+      if (data) { setTieneBanco(true); setF(x => ({ ...x, banco: data.banco || '', cuenta: data.cuenta || '', clabe: data.clabe || '' })); }
+    });
+  }, [prov]);
+  const esFiscal = f.fiscal;
+  const set = (k, v) => setF(x => ({ ...x, [k]: v }));
+  const cambiarClabe = (v) => {
+    const c = soloDigitos(v).slice(0, 18);
+    setF(x => ({ ...x, clabe: c, banco: c.length >= 3 && BANCOS_CLABE[c.slice(0, 3)] && (!x.banco || Object.values(BANCOS_CLABE).includes(x.banco)) ? BANCOS_CLABE[c.slice(0, 3)] : x.banco }));
+  };
+  const verCsf = async () => {
+    const { data } = await supabase.storage.from('obra').createSignedUrl(prov.csf_path, 300);
+    if (data?.signedUrl) window.open(data.signedUrl, '_blank');
+  };
+
   const guardar = async () => {
-    if (!f.nombre.trim()) { alert('Escribe el nombre o razón social del proveedor.'); return; }
+    const rfc = f.rfc.trim().toUpperCase().replace(/\s+/g, '');
+    if (!f.desarrollo_id) { alert('Elige el desarrollo.'); return; }
+    if (!f.nombre.trim()) { alert('Escribe la razón social.'); return; }
+    if (esFiscal && !rfc) { alert('Escribe el RFC (es obligatorio para un proveedor fiscal).'); return; }
+    if (rfc && !RFC_RE.test(rfc)) { alert('El RFC no es válido. Debe tener 12 caracteres (persona moral) o 13 (persona física).'); return; }
+    if (esFiscal && !archivo && !prov?.csf_path) { alert('Sube la constancia de situación fiscal (es obligatoria para un proveedor fiscal).'); return; }
+    if (!f.tipo) { alert('Elige el tipo de proveedor.'); return; }
+    if (f.clabe && !clabeValida(f.clabe)) { alert('La CLABE no es válida: deben ser 18 dígitos y el último no coincide. Revísala.'); return; }
+    const cuenta = soloDigitos(f.cuenta);
+    if (f.cuenta.trim() && (cuenta.length < 6 || cuenta.length > 20)) { alert('La cuenta bancaria debe tener entre 6 y 20 dígitos.'); return; }
+    if ((f.clabe || cuenta) && !f.banco.trim()) { alert('Escribe el banco.'); return; }
+
     setGuardando(true);
-    const fila = { nombre: f.nombre.trim(), rfc: f.rfc.trim().toUpperCase() || null, contacto: f.contacto.trim() || null, telefono: f.telefono.trim() || null, correo: f.correo.trim() || null, notas: f.notas.trim() || null, activo: f.activo };
-    let error;
+    let csf_path = prov?.csf_path || null;
+    let subido = null;
+    if (archivo) {
+      subido = `proveedores/${prov?.id || crypto.randomUUID()}/csf-${Date.now()}-${archivo.name.replace(/[^A-Za-z0-9._-]+/g, '_')}`;
+      const { error: eu } = await supabase.storage.from('obra').upload(subido, archivo);
+      if (eu) { setGuardando(false); alert('No se pudo subir la constancia: ' + eu.message); return; }
+      csf_path = subido;
+    }
+    const fila = {
+      desarrollo_id: f.desarrollo_id === 'todos' ? null : f.desarrollo_id, nombre: f.nombre.trim(), rfc: rfc || null, fiscal: esFiscal, tipo: f.tipo, csf_path,
+      contacto: f.contacto.trim() || null, telefono: f.telefono.trim() || null, correo: f.correo.trim() || null, notas: f.notas.trim() || null, activo: f.activo,
+    };
+    const { data: { user } } = await supabase.auth.getUser();
+    let id = prov?.id, error;
     if (prov) ({ error } = await supabase.from('obra_proveedores').update(fila).eq('id', prov.id));
-    else { const { data: { user } } = await supabase.auth.getUser(); ({ error } = await supabase.from('obra_proveedores').insert({ ...fila, creado_por: user?.email || null })); }
+    else { let data; ({ data, error } = await supabase.from('obra_proveedores').insert({ ...fila, creado_por: user?.email || null }).select('id').single()); id = data?.id; }
+    if (error) {
+      if (subido) await supabase.storage.from('obra').remove([subido]);
+      setGuardando(false);
+      alert(error.message.includes('uk') || error.message.includes('duplicate') ? 'Ya existe un proveedor con esa razón social.' : 'No se pudo guardar: ' + error.message);
+      return;
+    }
+    if (subido && prov?.csf_path) await supabase.storage.from('obra').remove([prov.csf_path]);
+    // Datos bancarios (tabla aparte: solo Compras y Tesorería los ven)
+    let errBanco = null;
+    if (f.clabe || cuenta || f.banco.trim()) {
+      ({ error: errBanco } = await supabase.from('obra_proveedores_banco').upsert({ proveedor_id: id, banco: f.banco.trim() || null, cuenta: cuenta || null, clabe: f.clabe || null, actualizado_por: user?.email || null, actualizado_en: new Date().toISOString() }, { onConflict: 'proveedor_id' }));
+    } else if (tieneBanco) {
+      ({ error: errBanco } = await supabase.from('obra_proveedores_banco').delete().eq('proveedor_id', id));
+    }
     setGuardando(false);
-    if (error) { alert(error.message.includes('uk') || error.message.includes('duplicate') ? 'Ya existe un proveedor con ese nombre.' : 'No se pudo guardar: ' + error.message); return; }
+    if (errBanco) { alert('El proveedor se guardó, pero no los datos bancarios: ' + errBanco.message); }
     onGuardado();
   };
+
+  const caja = { ...inp, width: '100%', padding: '8px 10px' };
   const campo = (k, label, props = {}) => (
     <div style={{ marginBottom: 8 }}>
       <label style={lbl}>{label}</label>
-      <input value={f[k]} onChange={e => setF({ ...f, [k]: e.target.value })} {...props} style={{ ...inp, width: '100%', padding: '8px 10px' }} />
+      <input value={f[k]} onChange={e => set(k, e.target.value)} disabled={!puedeEditar} {...props} style={caja} />
     </div>
   );
+  const titulo = (t) => <div style={{ fontSize: 11, fontWeight: 700, color: '#888', letterSpacing: 0.5, margin: '12px 0 6px' }}>{t}</div>;
+  const bancoClabe = f.clabe.length >= 3 ? BANCOS_CLABE[f.clabe.slice(0, 3)] : null;
   return (
-    <Modal titulo={prov ? 'Editar proveedor' : 'Nuevo proveedor'} onCerrar={onCerrar} ancho={460}>
-      {campo('nombre', 'Nombre o razón social')}
-      {campo('rfc', 'RFC')}
-      {campo('contacto', 'Contacto')}
+    <Modal titulo={prov ? (puedeEditar ? 'Editar proveedor' : 'Proveedor') : 'Alta de proveedor'} onCerrar={onCerrar} ancho={520}>
+      <div style={{ marginBottom: 8 }}>
+        <label style={lbl}>Desarrollo</label>
+        <select value={f.desarrollo_id} onChange={e => set('desarrollo_id', e.target.value)} disabled={!puedeEditar} style={caja}>
+          <option value="">Selecciona...</option>
+          {desarrollos.map(d => <option key={d.id} value={d.id}>{d.nombre}</option>)}
+          <option value="todos">Todos los desarrollos</option>
+        </select>
+      </div>
+      {campo('nombre', 'Razón social')}
+      {campo('rfc', esFiscal ? 'RFC' : 'RFC (obligatorio si es fiscal)', { onBlur: () => set('rfc', f.rfc.trim().toUpperCase().replace(/\s+/g, '')), maxLength: 13, style: { ...caja, textTransform: 'uppercase' } })}
+      <div style={{ marginBottom: 8 }}>
+        <label style={lbl}>Constancia de situación fiscal{esFiscal ? '' : ' (obligatoria si es fiscal)'}</label>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          {prov?.csf_path && <button type="button" onClick={verCsf} style={btn}>Ver constancia</button>}
+          {puedeEditar && (
+            <label style={{ ...btn, display: 'inline-block' }}>
+              {prov?.csf_path ? 'Reemplazar archivo' : 'Subir archivo'}
+              <input type="file" accept="application/pdf,image/*" onChange={e => setArchivo(e.target.files?.[0] || null)} style={{ display: 'none' }} />
+            </label>
+          )}
+          <span style={{ fontSize: 11, color: archivo ? '#27500A' : '#888' }}>{archivo ? archivo.name : (prov?.csf_path ? '' : 'Sin archivo')}</span>
+        </div>
+      </div>
+      <div style={{ marginBottom: 8 }}>
+        <label style={lbl}>Tipo de proveedor</label>
+        <select value={f.tipo} onChange={e => set('tipo', e.target.value)} disabled={!puedeEditar} style={caja}>
+          <option value="">Selecciona...</option>
+          {TIPOS_PROVEEDOR.map(t => <option key={t} value={t}>{t}</option>)}
+        </select>
+      </div>
+
+      {titulo('DATOS BANCARIOS')}
+      {campo('cuenta', 'Cuenta bancaria', { inputMode: 'numeric', onChange: e => set('cuenta', soloDigitos(e.target.value).slice(0, 20)) })}
+      <div style={{ marginBottom: 8 }}>
+        <label style={lbl}>CLABE (18 dígitos)</label>
+        <input value={f.clabe} onChange={e => cambiarClabe(e.target.value)} disabled={!puedeEditar} inputMode="numeric" style={caja} />
+        {f.clabe.length === 18 && <div style={{ fontSize: 11, marginTop: 3, color: clabeValida(f.clabe) ? '#27500A' : '#C0392B' }}>{clabeValida(f.clabe) ? `CLABE válida${bancoClabe ? ` · ${bancoClabe}` : ''}` : 'La CLABE no es válida: revisa los dígitos'}</div>}
+      </div>
+      <div style={{ marginBottom: 8 }}>
+        <label style={lbl}>Banco</label>
+        <input value={f.banco} onChange={e => set('banco', e.target.value)} disabled={!puedeEditar} list="bancos-mx" style={caja} />
+        <datalist id="bancos-mx">{[...new Set(Object.values(BANCOS_CLABE))].sort().map(b => <option key={b} value={b} />)}</datalist>
+      </div>
+      <div style={{ fontSize: 11, color: '#888', marginBottom: 4 }}>Los datos bancarios solo los ven Compras y Tesorería.</div>
+      <label style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '12px 0 4px', padding: '10px 12px', border: '0.5px solid #ddd', borderRadius: 8, cursor: puedeEditar ? 'pointer' : 'default', fontSize: 13, fontWeight: 600, color: '#1a1a2e' }}>
+        <input type="checkbox" checked={esFiscal} disabled={!puedeEditar} onChange={e => set('fiscal', e.target.checked)} style={{ width: 18, height: 18 }} />
+        Fiscal
+        <span style={{ fontSize: 11, fontWeight: 400, color: '#888' }}>{esFiscal ? 'factura: RFC y constancia obligatorios' : 'sin marcar = no fiscal'}</span>
+      </label>
+
+      {titulo('CONTACTO (OPCIONAL)')}
+      {campo('contacto', 'Nombre de contacto')}
       {campo('telefono', 'Teléfono')}
       {campo('correo', 'Correo')}
       {campo('notas', 'Notas')}
-      {prov && <label style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8 }}><input type="checkbox" checked={f.activo} onChange={e => setF({ ...f, activo: e.target.checked })} /> Activo (aparece al hacer requisiciones)</label>}
+      {prov && <label style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8 }}><input type="checkbox" checked={f.activo} disabled={!puedeEditar} onChange={e => set('activo', e.target.checked)} /> Activo (aparece al hacer requisiciones)</label>}
       <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-        <button onClick={onCerrar} style={{ ...btn, flex: 1 }}>Cancelar</button>
-        <button onClick={guardar} disabled={guardando} style={{ ...btn, flex: 1, background: '#1a1a2e', color: '#fff', border: 'none' }}>{guardando ? 'Guardando...' : 'Guardar'}</button>
+        <button onClick={onCerrar} style={{ ...btn, flex: 1 }}>{puedeEditar ? 'Cancelar' : 'Cerrar'}</button>
+        {puedeEditar && <button onClick={guardar} disabled={guardando} style={{ ...btn, flex: 1, background: '#1a1a2e', color: '#fff', border: 'none' }}>{guardando ? 'Guardando...' : (prov ? 'Guardar' : 'Dar de alta')}</button>}
       </div>
     </Modal>
   );
@@ -263,14 +396,14 @@ function FormPago({ cat, desdePedido, onCerrar, onCreada }) {
   }, [cat.frentes]);
   const desarrolloInicial = desdePedido ? cat.frentes.find(f => f.id === desdePedido.pedido.frente_id)?.desarrollo_id || '' : (desarrollos.length === 1 ? desarrollos[0].id : '');
   const provInicial = desdePedido ? (desdePedido.lineas.map(l => cat.partidas.find(x => x.id === l.partida_id)?.proveedor_id).find(Boolean) || '') : '';
-  const [f, setF] = useState({ desarrollo_id: desarrolloInicial, proveedor_id: provInicial, semana: '', periodo: '', categoria: 'edificacion', etapa: '', ubicacion: '', fiscal: 'no', factura: '', forma_pago: 'cheque', concepto: '', observaciones: '' });
+  const [f, setF] = useState({ desarrollo_id: desarrolloInicial, proveedor_id: provInicial, semana: '', periodo: '', categoria: 'edificacion', etapa: '', ubicacion: '', fiscal: (provInicial && cat.proveedores.find(x => x.id === provInicial)?.fiscal !== false) ? 'si' : 'no', factura: '', forma_pago: 'cheque', concepto: '', observaciones: '' });
   const [lineas, setLineas] = useState(() => desdePedido
     ? desdePedido.lineas.map(l => { const p = cat.partidas.find(x => x.id === l.partida_id); return { partida_id: l.partida_id, referencia: '', concepto: p?.descripcion || '', cantidad: String(Number(l.cantidad)), unidad: p?.unidad || '', precio: '' }; })
     : [{ partida_id: '', referencia: '', concepto: '', cantidad: '1', unidad: '', precio: '' }]);
   const [guardando, setGuardando] = useState(false);
   const etiq = etiquetaAgrupacion(cat.frentes.find(x => x.desarrollo_id === f.desarrollo_id)?.desarrollos?.estructura);
   const grupos = useMemo(() => gruposDePartidas(cat, { desarrolloId: f.desarrollo_id }), [cat, f.desarrollo_id]);
-  const proveedores = cat.proveedores.filter(p => p.activo || p.id === f.proveedor_id);
+  const proveedores = cat.proveedores.filter(p => p.id === f.proveedor_id || (p.activo && (!p.desarrollo_id || !f.desarrollo_id || p.desarrollo_id === f.desarrollo_id)));
 
   const importe = (l) => r2((Number(l.cantidad) || 0) * (Number(l.precio) || 0));
   const subtotal = lineas.reduce((t, l) => t + importe(l), 0);
@@ -280,7 +413,7 @@ function FormPago({ cat, desdePedido, onCerrar, onCreada }) {
   const elegirPartida = (i, id) => {
     const p = cat.partidas.find(x => x.id === id);
     setLineas(ls => ls.map((l, j) => (j === i ? { ...l, partida_id: id, concepto: l.concepto || p?.descripcion || '', unidad: l.unidad || p?.unidad || '' } : l)));
-    if (p?.proveedor_id && !f.proveedor_id) setF(x => ({ ...x, proveedor_id: p.proveedor_id }));
+    if (p?.proveedor_id && !f.proveedor_id) { const pv = cat.proveedores.find(x => x.id === p.proveedor_id); setF(x => ({ ...x, proveedor_id: p.proveedor_id, ...(pv ? { fiscal: pv.fiscal === false ? 'no' : 'si' } : {}) })); }
   };
 
   // El reparto sale de las líneas: cada partida absorbe sus líneas (con su parte del IVA)
@@ -336,7 +469,7 @@ function FormPago({ cat, desdePedido, onCerrar, onCreada }) {
             <option value="">Selecciona...</option>{desarrollos.map(d => <option key={d.id} value={d.id}>{d.nombre}</option>)}
           </select></div>
         <div style={{ gridColumn: 'span 2' }}><label style={lbl}>Proveedor (a quién se paga)</label>
-          <select value={f.proveedor_id} onChange={e => setF({ ...f, proveedor_id: e.target.value })} style={celda}>
+          <select value={f.proveedor_id} onChange={e => { const pv = cat.proveedores.find(x => x.id === e.target.value); setF({ ...f, proveedor_id: e.target.value, ...(pv ? { fiscal: pv.fiscal === false ? 'no' : 'si' } : {}) }); }} style={celda}>
             <option value="">{cat.proveedores.length === 0 ? 'No hay proveedores: Compras los da de alta en Proveedores' : 'Selecciona...'}</option>
             {proveedores.map(p => <option key={p.id} value={p.id}>{p.nombre}{p.rfc ? ` · ${p.rfc}` : ''}</option>)}
           </select></div>
@@ -424,6 +557,11 @@ function DetalleRequisicion({ req, puedeAutorizarRebasa, puedePagar, miCorreo, m
   const [archivo, setArchivo] = useState(null);
   const [ocupado, setOcupado] = useState(false);
   const [autorizo, setAutorizo] = useState('');
+  const [banco, setBanco] = useState(null);
+  useEffect(() => {
+    if (!req.proveedor_id) return;
+    supabase.from('obra_proveedores_banco').select('banco, cuenta, clabe').eq('proveedor_id', req.proveedor_id).maybeSingle().then(({ data }) => setBanco(data || null));
+  }, [req.proveedor_id]);
 
   useEffect(() => {
     (async () => {
@@ -501,6 +639,7 @@ function DetalleRequisicion({ req, puedeAutorizarRebasa, puedePagar, miCorreo, m
         {dato('Semana', req.semana)}{dato('Periodo', req.periodo)}{dato('Etapa', req.etapa)}{dato('Ubicación', req.ubicacion)}
         {dato('Fiscal', req.fiscal ? 'Sí' : 'No')}{dato('Nº factura', req.factura || 'Pendiente')}{dato('Forma de pago', FORMAS[req.forma_pago])}
         {dato('Proveedor', req.razon_social)}{dato('Concepto', req.concepto)}
+        {banco && <>{dato('Banco', banco.banco)}{dato('Cuenta', banco.cuenta)}{dato('CLABE', banco.clabe)}</>}
       </div>
       <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Líneas</div>
       {lineas === null ? <div style={{ color: '#888', fontSize: 12 }}>Cargando...</div> : (
@@ -606,7 +745,7 @@ export default function ObraRequisiciones() {
         traerTodo(() => supabase.from('prog_partidas').select('id, etapa_id, categoria, descripcion, unidad, cantidad, precio, ampliado, proveedor_id, orden').order('orden')),
         traerTodo(() => supabase.from('obra_requisicion_cargos').select('prog_partida_id, monto, obra_requisiciones!inner(estatus)').not('prog_partida_id', 'is', null).order('id')),
         traerTodo(() => supabase.from('req_materiales').select('*, prog_frentes(nombre)').order('folio', { ascending: false })),
-        traerTodo(() => supabase.from('obra_proveedores').select('*').order('nombre')),
+        traerTodo(() => supabase.from('obra_proveedores').select('*, desarrollos(nombre)').order('nombre')),
         supabase.auth.getUser(),
       ]);
       setReqs(rs); setPedidos(peds);
@@ -643,7 +782,7 @@ export default function ObraRequisiciones() {
         </div>
         {seccion === 'pedidos' && puedePedir && <button onClick={() => setNuevoPedido(true)} style={{ ...btn, background: '#C0203A', color: '#fff', border: 'none' }}>+ Nuevo pedido de materiales</button>}
         {seccion === 'pagos' && puedeCompras && <button onClick={() => setNueva({})} style={{ ...btn, background: '#C0203A', color: '#fff', border: 'none' }}>+ Nueva requisición de pago</button>}
-        {seccion === 'proveedores' && puedeCompras && <button onClick={() => setProvModal({})} style={{ ...btn, background: '#C0203A', color: '#fff', border: 'none' }}>+ Nuevo proveedor</button>}
+        {seccion === 'proveedores' && puedeCompras && <button onClick={() => setProvModal({})} style={{ ...btn, background: '#C0203A', color: '#fff', border: 'none' }}>+ Alta de proveedor</button>}
       </div>
       {error && <div style={{ padding: '10px 14px', background: '#FDECEC', color: '#C0392B', borderRadius: 8, fontSize: 13, marginBottom: 12 }}>No se pudo cargar: {error}</div>}
       <div style={{ display: 'flex', gap: 4, marginBottom: 10, flexWrap: 'wrap' }}>
@@ -695,7 +834,7 @@ export default function ObraRequisiciones() {
           </div>
         )
       ) : (
-        listaProv.length === 0 ? <div style={{ color: '#888', fontSize: 13 }}>{cat.proveedores.length === 0 ? 'Todavía no hay proveedores. Compras los da de alta con "Nuevo proveedor" y luego los asigna a las partidas en Programa.' : 'Sin resultados.'}</div> : (
+        listaProv.length === 0 ? <div style={{ color: '#888', fontSize: 13 }}>{cat.proveedores.length === 0 ? 'Todavía no hay proveedores. Compras los da de alta con "Alta de proveedor" y luego los asigna a las partidas en Programa.' : 'Sin resultados.'}</div> : (
           <div style={{ background: '#fff', border: '0.5px solid #e0e0e0', borderRadius: 12, overflow: 'hidden' }}>
             {listaProv.map((p, i) => {
               const nPart = cat.partidas.filter(x => x.proveedor_id === p.id).length;
@@ -703,8 +842,10 @@ export default function ObraRequisiciones() {
                 <div key={p.id} onClick={() => puedeCompras && setProvModal(p)} style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '10px 14px', cursor: puedeCompras ? 'pointer' : 'default', flexWrap: 'wrap', borderTop: i ? '0.5px solid #f0f0f0' : 'none', opacity: p.activo ? 1 : 0.55 }}>
                   <div style={{ flex: '1 1 240px', minWidth: 0 }}>
                     <div style={{ fontSize: 13, fontWeight: 600, color: '#1a1a2e' }}>{p.nombre}{!p.activo && <span style={{ fontSize: 10, color: '#888', marginLeft: 8 }}>Inactivo</span>}</div>
-                    <div style={{ fontSize: 11, color: '#888' }}>{[p.rfc, p.contacto, p.telefono, p.correo].filter(Boolean).join(' · ') || 'Sin datos de contacto'}</div>
+                    <div style={{ fontSize: 11, color: '#888' }}>{[p.desarrollos?.nombre || 'Todos los desarrollos', p.tipo, p.rfc, p.contacto, p.telefono].filter(Boolean).join(' · ')}</div>
                   </div>
+                  {p.fiscal !== false ? <span style={{ fontSize: 10, color: '#3B82F6', background: '#EFF6FF', padding: '2px 8px', borderRadius: 20 }}>Fiscal</span> : <span style={{ fontSize: 10, color: '#888', background: '#f3f3f5', padding: '2px 8px', borderRadius: 20 }}>No fiscal</span>}
+                  {p.fiscal !== false && !p.csf_path && <span style={{ fontSize: 10, color: '#B45309', background: '#FFF4E5', padding: '2px 8px', borderRadius: 20 }}>Falta constancia</span>}
                   <span style={{ fontSize: 11, color: '#555' }}>{nPart} {nPart === 1 ? 'partida asignada' : 'partidas asignadas'}</span>
                 </div>
               );
@@ -716,7 +857,7 @@ export default function ObraRequisiciones() {
       {nuevoPedido && <FormPedido cat={cat} onCerrar={() => setNuevoPedido(false)} onCreado={() => { setNuevoPedido(false); setTabPedido('abiertos'); cargar(); }} />}
       {nueva && <FormPago cat={cat} desdePedido={nueva.desdePedido} onCerrar={() => setNueva(null)}
         onCreada={(nuevaReq) => { setNueva(null); setSeccion('pagos'); setTab(nuevaReq?.estatus === 'autorizada' ? 'porpagar' : 'pendientes'); cargar(); if (nuevaReq?.id) descargarPdfDeRequisicion(nuevaReq); }} />}
-      {provModal && <ModalProveedor prov={provModal.id ? provModal : null} onCerrar={() => setProvModal(null)} onGuardado={() => { setProvModal(null); cargar(); }} />}
+      {provModal && <ModalProveedor prov={provModal.id ? provModal : null} puedeEditar={puedeCompras} onCerrar={() => setProvModal(null)} onGuardado={() => { setProvModal(null); cargar(); }} />}
       {abiertaActual && <DetalleRequisicion req={abiertaActual} puedeAutorizarRebasa={puedeAutorizarRebasa} puedePagar={puedePagar} miCorreo={miCorreo} miRol={miRol} onCerrar={() => setAbierta(null)} onCambio={() => { setAbierta(null); cargar(); }} />}
       {pedidoActual && <DetallePedido pedido={pedidoActual} cat={cat} puedeCompras={puedeCompras} puedePedir={puedePedir} miCorreo={miCorreo} onCerrar={() => setPedidoAbierto(null)} onCambio={() => { setPedidoAbierto(null); cargar(); }}
         onCrearPago={(pedido, lineas) => { setPedidoAbierto(null); setNueva({ desdePedido: { pedido, lineas } }); }} />}
