@@ -1173,8 +1173,8 @@ export default function Expedientes({ miRol, miAgente, soloEnviadosATitulacion =
         </button>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '4px', flexWrap: 'wrap', gap: '10px' }}>
           <div>
-            <h2 style={{ fontSize: isMobile ? '17px' : '20px', fontWeight: '500', color: '#1a1a2e', marginBottom: '4px' }}>{movSel.contacto_nombre}</h2>
-            <div style={{ fontSize: '13px', color: '#888' }}>{movSel.desarrollo_nombre} — Unidad {movSel.unidad_numero} — Vendedor: {movSel.vendedor}</div>
+            <h2 style={{ fontSize: isMobile ? '17px' : '20px', fontWeight: '700', color: '#1a1a2e', marginBottom: '4px' }}>Unidad {movSel.unidad_numero || '—'} <span style={{ fontSize: '13px', fontWeight: '400', color: '#888' }}>{movSel.desarrollo_nombre}</span></h2>
+            <div style={{ fontSize: '14px', color: '#555' }}>{movSel.contacto_nombre} <span style={{ fontSize: '13px', color: '#888' }}>— Vendedor: {movSel.vendedor}</span></div>
           </div>
           <div style={{ display: 'flex', gap: '8px' }}>
             {puede('expedientes.descargar_zip') && (!esGerente || esDeMiProyecto(movSel)) && (
@@ -1591,7 +1591,7 @@ export default function Expedientes({ miRol, miAgente, soloEnviadosATitulacion =
               {expedientesPorRevisar.map(m => (
                 <div key={m.id} onClick={() => { setShowAlertaPendientes(false); setTab('descargar'); setMovSel(m); }}
                   style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 12px', background: '#EAF3DE', borderRadius: '8px', marginBottom: '6px', fontSize: '13px', cursor: 'pointer' }}>
-                  <span style={{ fontWeight: '500' }}>{m.contacto_nombre}</span>
+                  <span><b>Unidad {m.unidad_numero || '—'}</b><br /><span style={{ fontSize: '12px', color: '#555' }}>{m.contacto_nombre}</span></span>
                   <span style={{ color: '#27500A' }}>{m.desarrollo_nombre}</span>
                 </div>
               ))}
@@ -1672,12 +1672,13 @@ export default function Expedientes({ miRol, miAgente, soloEnviadosATitulacion =
               <div key={m.id} onClick={() => setMovSel(m)}
                 style={{ background: '#fff', border: '0.5px solid #e0e0e0', borderRadius: '10px', padding: '14px 16px', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                 <div style={{ flex: 1, minWidth: '200px' }}>
-                  <div style={{ fontWeight: '600', fontSize: '14px', color: '#1a1a2e' }}>
+                  <div style={{ fontWeight: '700', fontSize: '15px', color: '#1a1a2e' }}>
                     {num != null && <span style={{ display: 'inline-block', minWidth: '26px', marginRight: '8px', textAlign: 'center', fontSize: '11px', fontWeight: '700', color: '#fff', background: '#1a1a2e', borderRadius: '20px', padding: '2px 8px' }}>{num}</span>}
-                    {m.contacto_nombre}
+                    Unidad {m.unidad_numero || '—'}
+                    <span style={{ fontSize: '12px', fontWeight: '400', color: '#888', marginLeft: '8px' }}>{m.desarrollo_nombre}</span>
                   </div>
-                  <div style={{ fontSize: '12px', color: '#888', marginTop: '2px' }}>
-                    {m.desarrollo_nombre} — Unidad {m.unidad_numero}{!soyElVendedor && ` — ${m.vendedor}`}
+                  <div style={{ fontSize: '13px', color: '#555', marginTop: '2px' }}>
+                    {m.contacto_nombre}{!soyElVendedor && <span style={{ color: '#888' }}>{` — ${m.vendedor}`}</span>}
                   </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
