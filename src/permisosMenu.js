@@ -251,7 +251,7 @@ export const ACCIONES = [
   { id: 'construccion.programa_ampliar_solicitar', seccion: 'Construcción', label: 'Programa: pedir más presupuesto para una etapa abierta', defecto: roles('Super Admin', 'Admin', 'Sub Admin', 'Construcción', 'Gerente de Construcción') },
   { id: 'construccion.programa_ampliar_autorizar', seccion: 'Construcción', label: 'Programa: autorizar ampliaciones de presupuesto y reabrir etapas', defecto: roles('Super Admin', 'Gerente de Construcción') },
   { id: 'construccion.solicitar_requisiciones', seccion: 'Construcción', label: 'Requisiciones de pago: crearlas (Compras), dar de alta proveedores y asignarlos a las partidas', defecto: roles('Super Admin', 'Admin', 'Sub Admin', 'Compras') },
-  { id: 'construccion.req_materiales_solicitar', seccion: 'Construcción', label: 'Pedidos de materiales: pedirlos (Construcción)', defecto: roles('Super Admin', 'Admin', 'Sub Admin', 'Construcción', 'Gerente de Construcción') },
+  { id: 'construccion.req_materiales_solicitar', seccion: 'Construcción', label: 'Pedidos: pedirlos (Construcción)', defecto: roles('Super Admin', 'Admin', 'Sub Admin', 'Construcción', 'Gerente de Construcción') },
   { id: 'construccion.req_autorizar_rebasa', seccion: 'Construcción', label: 'Requisiciones de pago: autorizar las que rebasan el presupuesto (Gerente de Construcción; también hace falta un Super Admin)', defecto: roles('Super Admin', 'Gerente de Construcción') },
   { id: 'construccion.autorizar_requisiciones', seccion: 'Construcción', label: 'Requisiciones de pago: autorizar o rechazar', defecto: roles('Super Admin', 'Admin') },
 

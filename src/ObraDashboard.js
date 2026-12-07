@@ -296,7 +296,7 @@ export default function ObraDashboard() {
       const nAmp = ampl.filter(a => a.estatus === 'solicitada' && etIds.has(a.etapa_id)).length;
       if (nAmp) avisos.push(`${nAmp} ${nAmp === 1 ? 'ampliación espera' : 'ampliaciones esperan'} al Gerente de Construcción.`);
       const nPed = pedidos.filter(p => etIds.has(p.etapa_id)).length;
-      if (nPed) avisos.push(`${nPed} ${nPed === 1 ? 'pedido de materiales abierto' : 'pedidos de materiales abiertos'}.`);
+      if (nPed) avisos.push(`${nPed} ${nPed === 1 ? 'pedido abierto' : 'pedidos abiertos'}.`);
       if (ejc > 0 && pagado > ejc * 1.0001) avisos.push(`Lo pagado (${$(pagado)}) supera lo ejecutado (${$(ejc)}).`);
       return { f: fr, etapas: etapasCalc, cats, pres, ejc, avance: pct(ejc, pres), pagado, porPagar, rebasan, curva, avisos, nAut, nAmp, nPed };
     });
