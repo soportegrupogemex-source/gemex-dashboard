@@ -13,18 +13,21 @@ const ESTATUS = { presupuesto: 'Por abrir', abierta: 'Abierta', cerrada: 'Cerrad
 
 const filasFrentes = (proyectos) => proyectos.flatMap(p => p.frentes.map(f => ({
   Proyecto: p.nombre, Frente: f.f.nombre,
-  Presupuesto: Math.round(f.pres), Ejecutado: Math.round(f.ejc), 'Avance %': r1(f.avance),
-  Pagado: Math.round(f.pagado), 'Por pagar': Math.round(f.porPagar),
+  Programado: Math.round(f.pres), Avanzado: Math.round(f.ejc), 'Avance %': r1(f.avance),
+  'Programa a hoy': f.progTot > 0 ? Math.round(f.progHoy) : '', Pagado: Math.round(f.pagado), 'Por devengar': Math.round(f.pres - f.ejc), 'Por pagar': Math.round(f.porPagar),
+  'Última actualización': f.f.ult_act_por ? `${f.f.ult_act_por} · ${new Date(f.f.ult_act_en).toLocaleString('es-MX')}` : '',
   'Etapas abiertas': f.etapas.filter(e => e.estatus === 'abierta').length, 'Etapas totales': f.etapas.length,
   Avisos: f.avisos.join(' | '),
 })));
 const filasEtapas = (proyectos) => proyectos.flatMap(p => p.frentes.flatMap(f => f.etapas.map(e => ({
   Proyecto: p.nombre, Frente: f.f.nombre, Etapa: e.nombre, Estatus: ESTATUS[e.estatus] || e.estatus,
   Presupuesto: Math.round(e.pres), 'Tope vigente': e.topeTotal === null ? '' : Math.round(e.topeTotal), Ampliado: Math.round(e.ampliado),
-  Ejecutado: Math.round(e.ejc), 'Avance %': r1(e.avance), Pagado: Math.round(e.pagado),
+  Ejecutado: Math.round(e.ejc), 'Avance %': r1(e.avance), 'Esperado a hoy %': e.esperado === null ? '' : r1(e.esperado),
+  'Situación': { terminada: 'Terminada', por_iniciar: 'Por iniciar', atrasada: 'Atrasada', en_tiempo: 'En tiempo' }[e.estadoPlan] || '',
+  Pagado: Math.round(e.pagado), 'Por devengar': Math.round(e.pres - e.ejc),
 }))));
 const filasCategorias = (proyectos) => proyectos.flatMap(p => p.frentes.flatMap(f => f.cats.map(c => ({
-  Proyecto: p.nombre, Frente: f.f.nombre, Categoría: c.label, Presupuesto: Math.round(c.pres), Ejecutado: Math.round(c.ejc), 'Avance %': pct(c.ejc, c.pres), Pagado: Math.round(c.pagado),
+  Proyecto: p.nombre, Frente: f.f.nombre, Categoría: c.label, Programado: Math.round(c.pres), Avanzado: Math.round(c.ejc), 'Avance %': pct(c.ejc, c.pres), Pagado: Math.round(c.pagado), 'Por devengar': Math.round(c.pres - c.ejc),
 }))));
 const filasRebasan = (proyectos) => proyectos.flatMap(p => p.frentes.flatMap(f => f.rebasan.map(x => ({
   Proyecto: p.nombre, Frente: f.f.nombre, Etapa: x.etapa, Partida: x.descripcion, Presupuesto: Math.round(x.pres), Ejecutado: Math.round(x.ejc), Exceso: Math.round(x.ejc - x.pres),
@@ -51,11 +54,11 @@ export async function exportarPdf(proyectos, rg) {
   doc.setFont('helvetica', 'bold').setFontSize(15).text('Dashboard de obra', W - 36, 42, { align: 'right' });
   doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(110).text(hoyTxt(), W - 36, 56, { align: 'right' });
   doc.setTextColor(0);
-  if (rg) doc.setFontSize(10).text(`Presupuesto ${dinero(rg.pres)}  ·  Ejecutado ${dinero(rg.ejc)} (${r1(rg.avance)}%)  ·  Pagado ${dinero(rg.pagado)}  ·  Por pagar ${dinero(rg.porPagar)}  ·  ${rg.nFrentes} ${rg.nFrentes === 1 ? 'frente' : 'frentes'}`, 36, 84);
+  if (rg) doc.setFontSize(10).text(`Programado ${dinero(rg.pres)}  ·  Avanzado ${dinero(rg.ejc)} (${r1(rg.avance)}%)${rg.progTot > 0 ? `  ·  Programa a hoy ${dinero(rg.progHoy)}` : ''}  ·  Pagado ${dinero(rg.pagado)}  ·  Por devengar ${dinero(rg.pres - rg.ejc)}  ·  Por pagar ${dinero(rg.porPagar)}  ·  ${rg.nFrentes} ${rg.nFrentes === 1 ? 'frente' : 'frentes'}`, 36, 84);
   autoTable(doc, {
     startY: 96, styles: { fontSize: 8, cellPadding: 3 }, headStyles: { fillColor: [107, 21, 36] },
-    head: [['Proyecto', 'Frente', 'Presupuesto', 'Ejecutado', 'Avance', 'Pagado', 'Por pagar', 'Etapas abiertas', 'Avisos']],
-    body: proyectos.flatMap(p => p.frentes.map(f => [p.nombre, f.f.nombre, dinero(f.pres), dinero(f.ejc), `${r1(f.avance)}%`, dinero(f.pagado), dinero(f.porPagar),
+    head: [['Proyecto', 'Frente', 'Programado', 'Avanzado', 'Avance', 'Programa a hoy', 'Pagado', 'Por devengar', 'Por pagar', 'Etapas abiertas', 'Avisos']],
+    body: proyectos.flatMap(p => p.frentes.map(f => [p.nombre, f.f.nombre, dinero(f.pres), dinero(f.ejc), `${r1(f.avance)}%`, f.progTot > 0 ? dinero(f.progHoy) : '—', dinero(f.pagado), dinero(f.pres - f.ejc), dinero(f.porPagar),
       `${f.etapas.filter(e => e.estatus === 'abierta').length} de ${f.etapas.length}`, f.avisos.length])),
   });
   const et = filasEtapas(proyectos);
@@ -63,8 +66,8 @@ export async function exportarPdf(proyectos, rg) {
     doc.setFontSize(11).setFont('helvetica', 'bold').text('Etapas', 36, doc.lastAutoTable.finalY + 26);
     autoTable(doc, {
       startY: doc.lastAutoTable.finalY + 32, styles: { fontSize: 7.5, cellPadding: 2.5 }, headStyles: { fillColor: [107, 21, 36] },
-      head: [['Frente', 'Etapa', 'Estatus', 'Presupuesto', 'Tope vigente', 'Ejecutado', 'Avance', 'Pagado']],
-      body: et.map(x => [x.Frente, x.Etapa, x.Estatus, dinero(x.Presupuesto), x['Tope vigente'] === '' ? '—' : dinero(x['Tope vigente']), dinero(x.Ejecutado), `${x['Avance %']}%`, dinero(x.Pagado)]),
+      head: [['Frente', 'Etapa', 'Estatus', 'Programado', 'Tope vigente', 'Avanzado', 'Avance', 'Esperado a hoy', 'Situación', 'Pagado', 'Por devengar']],
+      body: et.map(x => [x.Frente, x.Etapa, x.Estatus, dinero(x.Presupuesto), x['Tope vigente'] === '' ? '—' : dinero(x['Tope vigente']), dinero(x.Ejecutado), `${x['Avance %']}%`, x['Esperado a hoy %'] === '' ? '—' : `${x['Esperado a hoy %']}%`, x['Situación'] || '—', dinero(x.Pagado), dinero(x['Por devengar'])]),
     });
   }
   const reb = filasRebasan(proyectos);
