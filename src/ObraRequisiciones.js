@@ -271,7 +271,8 @@ function FormPedido({ cat, onCerrar, onCreado }) {
   const [frenteId, setFrenteId] = useState('');
   const [etapaId, setEtapaId] = useState('');
   const [notas, setNotas] = useState('');
-  const LINEA_VACIA = { categoria: '', partida_id: '', cantidad: '', nota: '' };
+  const LINEA_VACIA = { partida_id: '', cantidad: '', nota: '' };
+  const [categoria, setCategoria] = useState('');
   const [lineas, setLineas] = useState([LINEA_VACIA]);
   const [guardando, setGuardando] = useState(false);
   const etapas = cat.etapas.filter(e => e.frente_id === frenteId && e.estatus === 'abierta').sort((a, b) => a.orden - b.orden);
@@ -283,6 +284,7 @@ function FormPedido({ cat, onCerrar, onCreado }) {
   const setLinea = (i, k, v) => setLineas(ls => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
   const enviar = async () => {
     if (!etapaId) { alert('Elige la torre y la etapa.'); return; }
+    if (!categoria) { alert('Elige de qué son las partidas (materiales, mano de obra...).'); return; }
     if (lineas.some(l => !l.partida_id || !(Number(l.cantidad) > 0))) { alert('Cada renglón necesita partida y cantidad.'); return; }
     setGuardando(true);
     const { data, error } = await supabase.rpc('req_materiales_crear', { p_etapa: etapaId, p_notas: notas, p_lineas: lineas.map(l => ({ partida_id: l.partida_id, cantidad: Number(l.cantidad), nota: l.nota })) });
@@ -298,27 +300,28 @@ function FormPedido({ cat, onCerrar, onCreado }) {
       <div style={{ fontSize: 12, color: '#888', marginBottom: 10 }}>Lo que Construcción necesita para ejecutar. Compras lo cotiza y hace la requisición de pago. Solo aparecen etapas abiertas.</div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 8, marginBottom: 10 }}>
         <div><label style={lbl}>Torre</label>
-          <select value={frenteId} onChange={e => { setFrenteId(e.target.value); setEtapaId(''); setLineas([LINEA_VACIA]); }} style={celda}>
+          <select value={frenteId} onChange={e => { setFrenteId(e.target.value); setEtapaId(''); setCategoria(''); setLineas([LINEA_VACIA]); }} style={celda}>
             <option value="">Selecciona...</option>{cat.frentes.map(f => <option key={f.id} value={f.id}>{nombreFrente(f)}</option>)}
           </select></div>
         <div><label style={lbl}>Etapa</label>
-          <select value={etapaId} onChange={e => { setEtapaId(e.target.value); setLineas([LINEA_VACIA]); }} disabled={!frenteId} style={celda}>
+          <select value={etapaId} onChange={e => { setEtapaId(e.target.value); setCategoria(''); setLineas([LINEA_VACIA]); }} disabled={!frenteId} style={celda}>
             <option value="">{frenteId && etapas.length === 0 ? 'Sin etapas abiertas' : 'Selecciona...'}</option>{etapas.map(e => <option key={e.id} value={e.id}>{e.nombre}</option>)}
           </select></div>
+        <div><label style={lbl}>Partidas de</label>
+          <select value={categoria} onChange={e => { setCategoria(e.target.value); setLineas([LINEA_VACIA]); }} disabled={!etapaId} style={celda}>
+            <option value="">Selecciona...</option>{grupos.map(g => <option key={g.clave} value={g.clave}>{g.label} ({g.lista.length})</option>)}
+          </select></div>
       </div>
+      <div style={{ fontSize: 11, color: '#888', marginBottom: 6 }}>Un pedido es de una sola categoría: los materiales en un pedido, la mano de obra en otro.</div>
       {frenteId && etapas.length === 0 && <div style={{ fontSize: 12, color: '#B45309', marginBottom: 8 }}>Esta torre no tiene etapas abiertas. Se abren en Programa.</div>}
       <div style={{ fontSize: 13, fontWeight: 700, margin: '8px 0 6px' }}>Partidas que se piden</div>
       {lineas.map((l, i) => {
         const par = cat.partidas.find(x => x.id === l.partida_id);
         return (
           <div key={i} style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}>
-            <select value={l.categoria} onChange={e => setLineas(ls => ls.map((x, j) => (j === i ? { ...x, categoria: e.target.value, partida_id: '' } : x)))} disabled={!etapaId} style={{ ...inp, flex: '0 1 150px' }}>
-              <option value="">Categoría…</option>
-              {grupos.map(g => <option key={g.clave} value={g.clave}>{g.label} ({g.lista.length})</option>)}
-            </select>
-            <select value={l.partida_id} onChange={e => setLinea(i, 'partida_id', e.target.value)} disabled={!l.categoria} style={{ ...inp, flex: '1 1 260px' }}>
-              <option value="">{l.categoria ? 'Partida…' : 'Elige primero la categoría'}</option>
-              {porGrupo(grupos.find(g => g.clave === l.categoria)?.lista || []).map(([gr, ps]) => {
+            <select value={l.partida_id} onChange={e => setLinea(i, 'partida_id', e.target.value)} disabled={!categoria} style={{ ...inp, flex: '1 1 300px' }}>
+              <option value="">{categoria ? 'Partida…' : 'Elige primero de qué son las partidas'}</option>
+              {porGrupo(grupos.find(g => g.clave === categoria)?.lista || []).map(([gr, ps]) => {
                 const ops = ps.map(x => <option key={x.id} value={x.id}>{x.descripcion}{x.unidad ? ` (${x.unidad})` : ''}</option>);
                 return gr ? <optgroup key={gr} label={gr}>{ops}</optgroup> : <React.Fragment key="-">{ops}</React.Fragment>;
               })}
@@ -330,7 +333,7 @@ function FormPedido({ cat, onCerrar, onCreado }) {
           </div>
         );
       })}
-      <button onClick={() => setLineas(ls => [...ls, { ...LINEA_VACIA, categoria: ls[ls.length - 1]?.categoria || '' }])} disabled={!etapaId} style={btn}>+ Partida</button>
+      <button onClick={() => setLineas(ls => [...ls, LINEA_VACIA])} disabled={!categoria} style={btn}>+ Partida</button>
       <label style={{ ...lbl, marginTop: 12 }}>Notas para Compras</label>
       <input value={notas} onChange={e => setNotas(e.target.value)} style={{ ...celda, marginBottom: 12 }} />
       <div style={{ display: 'flex', gap: 8 }}>
@@ -411,8 +414,9 @@ function FormPago({ cat, desdePedido, onCerrar, onCreada }) {
   const provInicial = desdePedido ? (desdePedido.lineas.map(l => cat.partidas.find(x => x.id === l.partida_id)?.proveedor_id).find(Boolean) || '') : '';
   const [f, setF] = useState({ desarrollo_id: desarrolloInicial, proveedor_id: provInicial, semana: '', periodo: '', categoria: 'edificacion', etapa: '', ubicacion: '', fiscal: (provInicial && cat.proveedores.find(x => x.id === provInicial)?.fiscal !== false) ? 'si' : 'no', factura: '', forma_pago: 'cheque', concepto: '', observaciones: '' });
   const [lineas, setLineas] = useState(() => desdePedido
-    ? desdePedido.lineas.map(l => { const p = cat.partidas.find(x => x.id === l.partida_id); return { categoria: p?.categoria || '', partida_id: l.partida_id, referencia: '', concepto: p?.descripcion || '', cantidad: String(Number(l.cantidad)), unidad: p?.unidad || '', precio: '' }; })
-    : [{ categoria: '', partida_id: '', referencia: '', concepto: '', cantidad: '1', unidad: '', precio: '' }]);
+    ? desdePedido.lineas.map(l => { const p = cat.partidas.find(x => x.id === l.partida_id); return { partida_id: l.partida_id, referencia: '', concepto: p?.descripcion || '', cantidad: String(Number(l.cantidad)), unidad: p?.unidad || '', precio: '' }; })
+    : [{ partida_id: '', referencia: '', concepto: '', cantidad: '1', unidad: '', precio: '' }]);
+  const [catPart, setCatPart] = useState(() => (desdePedido ? cat.partidas.find(x => x.id === desdePedido.lineas[0]?.partida_id)?.categoria || '' : ''));
   const [guardando, setGuardando] = useState(false);
   const etiq = etiquetaAgrupacion(cat.frentes.find(x => x.desarrollo_id === f.desarrollo_id)?.desarrollos?.estructura);
   const grupos = useMemo(() => gruposDePartidas(cat, { desarrolloId: f.desarrollo_id }), [cat, f.desarrollo_id]);
@@ -455,6 +459,7 @@ function FormPago({ cat, desdePedido, onCerrar, onCreada }) {
     if (!f.desarrollo_id) { alert('Elige el proyecto.'); return; }
     if (!f.proveedor_id) { alert('Elige el proveedor (si no está, se da de alta en la sección Proveedores).'); return; }
     if (!f.concepto.trim()) { alert('Escribe el concepto.'); return; }
+    if (!catPart) { alert('Elige de qué son las partidas (materiales, mano de obra...).'); return; }
     if (lineas.some(l => !l.partida_id || !(Number(l.cantidad) > 0) || l.precio === '' || !(Number(l.precio) >= 0))) { alert('Cada línea necesita partida, cantidad y precio cotizado.'); return; }
     if (!(total > 0)) { alert('El total debe ser mayor a cero.'); return; }
     if (rebasa && !window.confirm('Esta requisición rebasa el presupuesto de al menos una partida. Quedará por autorizar y necesita la aprobación de un Super Admin y del Gerente de Construcción. ¿Enviarla?')) return;
@@ -466,8 +471,8 @@ function FormPago({ cat, desdePedido, onCerrar, onCreada }) {
     });
     if (error) { alert('No se pudo crear: ' + error.message); setGuardando(false); return; }
     const aviso = data.rebasa
-      ? { roles: ['Gerente de Construcción', 'Super Admin'], title: `Requisición #${data.folio} rebasa el presupuesto`, body: `${data.razon_social} · ${$(data.total)} · necesita tu autorización` }
-      : { roles: ['Tesorería'], title: `Requisición #${data.folio} por pagar`, body: `${data.razon_social} · ${$(data.total)} · dentro de presupuesto` };
+      ? { roles: ['Gerente de Construcción', 'Super Admin'], title: `Requisición ${numReq(data)} rebasa el presupuesto`, body: `${data.razon_social} · ${$(data.total)} · necesita tu autorización` }
+      : { roles: ['Tesorería'], title: `Requisición ${numReq(data)} por pagar`, body: `${data.razon_social} · ${$(data.total)} · dentro de presupuesto` };
     enviarPush({ correos: await correosDeRoles(aviso.roles), title: aviso.title, body: aviso.body, url: '/' });
     onCreada(data);
   };
@@ -479,13 +484,17 @@ function FormPago({ cat, desdePedido, onCerrar, onCreada }) {
       {desdePedido && <div style={{ fontSize: 12, color: '#1D4ED8', background: '#EFF6FF', padding: '6px 10px', borderRadius: 8, marginBottom: 10 }}>Armada desde el pedido #{desdePedido.pedido.folio}. Captura el precio cotizado de cada línea.</div>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 8, marginBottom: 10 }}>
         <div><label style={lbl}>Proyecto</label>
-          <select value={f.desarrollo_id} onChange={e => { setF({ ...f, desarrollo_id: e.target.value }); setLineas(ls => ls.map(l => ({ ...l, categoria: '', partida_id: '' }))); }} disabled={!!desdePedido} style={celda}>
+          <select value={f.desarrollo_id} onChange={e => { setF({ ...f, desarrollo_id: e.target.value }); setCatPart(''); setLineas(ls => ls.map(l => ({ ...l, partida_id: '' }))); }} disabled={!!desdePedido} style={celda}>
             <option value="">Selecciona...</option>{desarrollos.map(d => <option key={d.id} value={d.id}>{d.nombre}</option>)}
           </select></div>
         <div style={{ gridColumn: 'span 2' }}><label style={lbl}>Proveedor (a quién se paga)</label>
           <select value={f.proveedor_id} onChange={e => { const pv = cat.proveedores.find(x => x.id === e.target.value); setF({ ...f, proveedor_id: e.target.value, ...(pv ? { fiscal: pv.fiscal === false ? 'no' : 'si' } : {}) }); }} style={celda}>
             <option value="">{cat.proveedores.length === 0 ? 'No hay proveedores: Compras los da de alta en Proveedores' : 'Selecciona...'}</option>
             {proveedores.map(p => <option key={p.id} value={p.id}>{p.nombre}{p.rfc ? ` · ${p.rfc}` : ''}</option>)}
+          </select></div>
+        <div><label style={lbl}>Partidas de</label>
+          <select value={catPart} onChange={e => { setCatPart(e.target.value); setLineas(ls => ls.map(l => ({ ...l, partida_id: '' }))); }} disabled={!f.desarrollo_id || !!desdePedido} style={celda}>
+            <option value="">Selecciona...</option>{catsPago.map(c => <option key={c} value={c}>{NOMBRE_CAT[c]}</option>)}
           </select></div>
         <div><label style={lbl}>Categoría</label>
           <select value={f.categoria} onChange={e => setF({ ...f, categoria: e.target.value })} style={celda}><option value="edificacion">Edificación</option><option value="indirectos">Indirectos</option></select></div>
@@ -502,25 +511,21 @@ function FormPago({ cat, desdePedido, onCerrar, onCreada }) {
       </div>
 
       <div style={{ fontSize: 13, fontWeight: 700, margin: '12px 0 2px' }}>Líneas cotizadas</div>
-      <div style={{ fontSize: 11, color: '#888', marginBottom: 6 }}>{`Cada línea se carga a una partida del Programa (solo de etapas abiertas). Una misma requisición puede cubrir varias ${etiq.toLowerCase()}s.`}</div>
+      <div style={{ fontSize: 11, color: '#888', marginBottom: 6 }}>{`Cada línea se carga a una partida del Programa (solo de etapas abiertas). Una requisición es de una sola categoría (materiales, mano de obra...); puede cubrir varias ${etiq.toLowerCase()}s.`}</div>
       {!f.desarrollo_id ? <div style={{ fontSize: 12, color: '#888' }}>Elige primero el proyecto.</div> : grupos.length === 0 ? <div style={{ fontSize: 12, color: '#B45309' }}>Este proyecto no tiene etapas abiertas con partidas. Se abren en Programa.</div> : (
         <div style={{ overflowX: 'auto' }}>
           <table style={{ borderCollapse: 'collapse', width: '100%', minWidth: 820 }}>
             <thead><tr style={{ fontSize: 11, color: '#666', textAlign: 'left' }}>
-              <th style={{ padding: '2px 4px', minWidth: 360 }}>Categoría y partida del Programa</th><th>Referencia</th><th>Concepto</th><th style={{ width: 70 }}>Cantidad</th><th style={{ width: 70 }}>Unidad</th><th style={{ width: 110 }}>P.U. cotizado</th><th style={{ width: 100, textAlign: 'right' }}>Importe</th><th style={{ width: 24 }} />
+              <th style={{ padding: '2px 4px', minWidth: 260 }}>Partida del Programa{catPart ? ` (${NOMBRE_CAT[catPart]})` : ''}</th><th>Referencia</th><th>Concepto</th><th style={{ width: 70 }}>Cantidad</th><th style={{ width: 70 }}>Unidad</th><th style={{ width: 110 }}>P.U. cotizado</th><th style={{ width: 100, textAlign: 'right' }}>Importe</th><th style={{ width: 24 }} />
             </tr></thead>
             <tbody>
               {lineas.map((l, i) => (
                 <tr key={i}>
                   <td style={{ padding: 2 }}>
                     <div style={{ display: 'flex', gap: 4 }}>
-                      <select value={l.categoria} onChange={e => setLineas(ls => ls.map((x, j) => (j === i ? { ...x, categoria: e.target.value, partida_id: '' } : x)))} style={{ ...celda, width: 118, flex: 'none' }}>
-                        <option value="">Categoría…</option>
-                        {catsPago.map(c => <option key={c} value={c}>{NOMBRE_CAT[c]}</option>)}
-                      </select>
-                      <select value={l.partida_id} onChange={e => elegirPartida(i, e.target.value)} disabled={!l.categoria} style={celda}>
-                        <option value="">{l.categoria ? 'Partida…' : 'Elige la categoría'}</option>
-                        {grupos.filter(g => g.categoria === l.categoria).map(g => <optgroup key={g.clave} label={g.label}>{g.lista.map(x => <option key={x.id} value={x.id}>{x.grupo ? `${x.grupo} · ` : ''}{x.descripcion}</option>)}</optgroup>)}
+                      <select value={l.partida_id} onChange={e => elegirPartida(i, e.target.value)} disabled={!catPart} style={celda}>
+                        <option value="">{catPart ? 'Partida…' : 'Elige arriba de qué son las partidas'}</option>
+                        {grupos.filter(g => g.categoria === catPart).map(g => <optgroup key={g.clave} label={g.label}>{g.lista.map(x => <option key={x.id} value={x.id}>{x.grupo ? `${x.grupo} · ` : ''}{x.descripcion}</option>)}</optgroup>)}
                       </select>
                     </div></td>
                   <td style={{ padding: 2 }}><input value={l.referencia} onChange={e => setLinea(i, 'referencia', e.target.value)} placeholder="Cotización" style={celda} /></td>
@@ -537,7 +542,7 @@ function FormPago({ cat, desdePedido, onCerrar, onCreada }) {
         </div>
       )}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap', marginTop: 6 }}>
-        <button onClick={() => setLineas(ls => [...ls, { categoria: ls[ls.length - 1]?.categoria || '', partida_id: '', referencia: '', concepto: '', cantidad: '1', unidad: '', precio: '' }])} style={btn}>+ Línea</button>
+        <button onClick={() => setLineas(ls => [...ls, { partida_id: '', referencia: '', concepto: '', cantidad: '1', unidad: '', precio: '' }])} disabled={!catPart} style={btn}>+ Línea</button>
         <div style={{ fontSize: 12, textAlign: 'right', lineHeight: 1.7 }}>
           <div>Subtotal <b>{$(subtotal)}</b></div>
           <div>IVA <b>{f.fiscal === 'si' ? $(iva) : '—'}</b></div>
@@ -828,6 +833,7 @@ export default function ObraRequisiciones() {
                   <div style={{ fontSize: 13, fontWeight: 600, color: '#1a1a2e', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.razon_social}</div>
                   <div style={{ fontSize: 11, color: '#888' }}>{r.concepto} · {r.desarrollos?.nombre}{(cargosPorReq.get(r.id) || []).length > 0 ? ` · ${r.desarrollos?.estructura === 'Horizontal' ? 'Manzanas' : 'Torres'} ${letrasTorres(cargosPorReq.get(r.id))}` : ''}</div>
                 </div>
+                {r.categoria_partidas && <span style={{ fontSize: 10, color: '#555', background: '#f1f1f1', padding: '2px 8px', borderRadius: 20 }}>{NOMBRE_CAT[r.categoria_partidas] || r.categoria_partidas}</span>}
                 {r.rebasa && <span style={{ fontSize: 10, color: '#B45309', background: '#FFF4E5', padding: '2px 8px', borderRadius: 20 }}>Rebasa</span>}
                 {r.fiscal ? <span style={{ fontSize: 10, color: '#3B82F6', background: '#EFF6FF', padding: '2px 8px', borderRadius: 20 }}>Fiscal</span> : <span style={{ fontSize: 10, color: '#888', background: '#f3f3f5', padding: '2px 8px', borderRadius: 20 }}>No fiscal</span>}
                 <b style={{ width: 110, textAlign: 'right', fontSize: 13 }}>{$(r.total)}</b>
@@ -848,6 +854,7 @@ export default function ObraRequisiciones() {
                   <div style={{ fontSize: 13, fontWeight: 600, color: '#1a1a2e' }}>{p.prog_frentes ? nombreFrente(p.prog_frentes) : ''} · {cat.etapas.find(e => e.id === p.etapa_id)?.nombre || ''}</div>
                   <div style={{ fontSize: 11, color: '#888' }}>Pidió {(p.solicitante || '').split('@')[0]}{p.notas ? ` · ${p.notas}` : ''}</div>
                 </div>
+                {p.categoria && <span style={{ fontSize: 10, color: '#555', background: '#f1f1f1', padding: '2px 8px', borderRadius: 20 }}>{NOMBRE_CAT[p.categoria] || p.categoria}</span>}
                 <Chip e={p.estatus} tipo="pedido" />
               </div>
             ))}
