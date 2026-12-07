@@ -498,6 +498,110 @@ function DetalleFrente({ frente, onVolver }) {
     </div>
   );
 
+  // ---------------- GANTT (plan por etapa contra semanas con avance real)
+  const ganttTab = (() => {
+    const hoy = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+    const dia = (s) => { const [y, m, d] = String(s).slice(0, 10).split('-').map(Number); return Date.UTC(y, m - 1, d) / 86400000; };
+    const lunes = (s) => { const n = dia(s); const dow = (new Date(n * 86400000).getUTCDay() + 6) % 7; return sumaDias(s, -dow); };
+    // Semanas reales con avance, por etapa
+    const filas = porEtapa.map(e => {
+      const reales = new Set();
+      semanas.forEach(s => { if (s.fecha && e.ps.some(p => valor(p, s.id) > 0)) reales.add(lunes(s.fecha)); });
+      const base = e.tope ?? e.pres;
+      const real = base > 0 ? Math.min(100, (e.ejc / base) * 100) : 0;
+      let esperado = null, estado = null;
+      if (e.plan_inicio && e.plan_fin) {
+        const total = dia(e.plan_fin) - dia(e.plan_inicio) + 1;
+        esperado = Math.max(0, Math.min(100, ((dia(hoy) - dia(e.plan_inicio) + 1) / total) * 100));
+        if (e.estatus === 'cerrada') estado = { txt: 'Terminada', color: '#475569', fondo: '#EEF2F6' };
+        else if (hoy < e.plan_inicio) estado = { txt: 'Por iniciar', color: '#555', fondo: '#f1f1f1' };
+        else if ((hoy > e.plan_fin && real < 99.5) || real + 10 < esperado) estado = { txt: 'Atrasada', color: '#C0392B', fondo: '#FDECEC' };
+        else estado = { txt: 'En tiempo', color: '#27500A', fondo: '#EAF3DE' };
+      }
+      return { ...e, reales, real, esperado, estado };
+    });
+    // Rango de semanas a mostrar
+    const fechas = [hoy, frente.fecha_arranque, ...semanas.map(s => s.fecha), ...etapas.flatMap(e => [e.plan_inicio, e.plan_fin])].filter(Boolean).sort();
+    const ini = lunes(fechas[0]);
+    const fin = sumaDias(lunes(fechas[fechas.length - 1]), 7);
+    const cols = [];
+    for (let s = ini; s <= fin && cols.length < 260; s = sumaDias(s, 7)) cols.push(s);
+    const meses = [];
+    cols.forEach(c => { const k = c.slice(0, 7); if (meses.length && meses[meses.length - 1].k === k) meses[meses.length - 1].n += 1; else meses.push({ k, n: 1 }); });
+    const lunesHoy = lunes(hoy);
+    const W = 30;
+    const guardarPlan = async (e, campo, v) => {
+      const inicio = campo === 'inicio' ? (v || null) : (e.plan_inicio || null);
+      const fin2 = campo === 'fin' ? (v || null) : (e.plan_fin || null);
+      if (inicio && fin2 && fin2 < inicio) { alert('La fecha de fin no puede ser antes del inicio.'); return; }
+      await rpc('prog_planear_etapa', { p_etapa: e.id, p_inicio: inicio, p_fin: fin2 });
+    };
+    const celdaFecha = (e, campo) => {
+      const v = campo === 'inicio' ? e.plan_inicio : e.plan_fin;
+      return puedeCargar
+        ? <input type="date" defaultValue={v || ''} key={`${e.id}-${campo}-${v || ''}`} onBlur={ev => { if ((ev.target.value || null) !== (v || null)) guardarPlan(e, campo, ev.target.value); }} style={{ ...inp, padding: '3px 4px', width: 122 }} />
+        : <span>{v ? fechaCorta(v) : '—'}</span>;
+    };
+    return (
+      <div>
+        <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center', fontSize: 11, color: '#555', marginBottom: 10 }}>
+          <span style={{ display: 'flex', gap: 5, alignItems: 'center' }}><span style={{ width: 22, height: 12, background: '#D6E2F3', borderRadius: 3 }} /> Planeado</span>
+          <span style={{ display: 'flex', gap: 5, alignItems: 'center' }}><span style={{ width: 22, height: 6, background: '#1a1a2e', borderRadius: 3 }} /> Semanas con avance real</span>
+          <span style={{ display: 'flex', gap: 5, alignItems: 'center' }}><span style={{ width: 2, height: 14, background: '#C0203A' }} /> Hoy</span>
+          <span style={{ color: '#888' }}>"Atrasada": el avance en dinero va más de 10 puntos detrás del tiempo transcurrido, o ya pasó la fecha de fin.</span>
+        </div>
+        {porEtapa.length === 0 ? <div style={{ color: '#888', fontSize: 13 }}>Primero agrega una etapa en Resumen.</div> : (
+          <div style={{ overflowX: 'auto', border: '0.5px solid #e0e0e0', borderRadius: 10, background: '#fff' }}>
+            <table style={{ borderCollapse: 'collapse', tableLayout: 'fixed' }}>
+              <thead>
+                <tr>
+                  <th style={{ ...th, ...sticky, background: '#f6f6f6', minWidth: 170, width: 170 }} rowSpan={2}>Etapa</th>
+                  <th style={{ ...th, textAlign: 'left', width: 132 }} rowSpan={2}>Inicio planeado</th>
+                  <th style={{ ...th, textAlign: 'left', width: 132 }} rowSpan={2}>Fin planeado</th>
+                  <th style={{ ...th, width: 110 }} rowSpan={2}>Avance</th>
+                  {meses.map(m => <th key={m.k} colSpan={m.n} style={{ ...th, textAlign: 'left', borderLeft: '0.5px solid #e0e0e0' }}>{MESES[Number(m.k.slice(5, 7)) - 1]} {m.k.slice(2, 4)}</th>)}
+                </tr>
+                <tr>
+                  {cols.map(c => <th key={c} title={`Semana del ${fechaCorta(c)}`} style={{ ...th, width: W, minWidth: W, padding: '4px 0', textAlign: 'center', fontWeight: 400, color: c === lunesHoy ? '#C0203A' : '#999' }}>{Number(c.slice(8, 10))}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {filas.map(e => (
+                  <tr key={e.id}>
+                    <td style={{ ...td, ...sticky, fontWeight: 600, verticalAlign: 'middle' }}>
+                      <div>{e.nombre}</div>
+                      <div style={{ display: 'flex', gap: 4, marginTop: 3 }}><Chip estatus={e.estatus} />{e.estado && <span style={{ fontSize: 10, padding: '2px 8px', borderRadius: 20, background: e.estado.fondo, color: e.estado.color, fontWeight: 600 }}>{e.estado.txt}</span>}</div>
+                    </td>
+                    <td style={{ ...td, textAlign: 'left' }}>{celdaFecha(e, 'inicio')}</td>
+                    <td style={{ ...td, textAlign: 'left' }}>{celdaFecha(e, 'fin')}</td>
+                    <td style={{ ...td, fontSize: 11, lineHeight: 1.5 }}>
+                      <div>Real <b>{Math.round(e.real)}%</b></div>
+                      {e.esperado !== null && <div style={{ color: '#888' }}>Plan {Math.round(e.esperado)}%</div>}
+                    </td>
+                    {cols.map(c => {
+                      const finSem = sumaDias(c, 6);
+                      const plan = e.plan_inicio && e.plan_fin && e.plan_inicio <= finSem && e.plan_fin >= c;
+                      const primero = plan && e.plan_inicio >= c;
+                      const ultimo = plan && e.plan_fin <= finSem;
+                      return (
+                        <td key={c} style={{ padding: 0, height: 40, borderBottom: '0.5px solid #f0f0f0', borderLeft: c.slice(8, 10) <= '07' ? '0.5px solid #f0f0f0' : 'none', position: 'relative', background: c === lunesHoy ? '#FFF7F7' : 'transparent' }}>
+                          {plan && <div style={{ position: 'absolute', top: 10, bottom: 10, left: primero ? 3 : 0, right: ultimo ? 3 : 0, background: '#D6E2F3', borderRadius: `${primero ? 4 : 0}px ${ultimo ? 4 : 0}px ${ultimo ? 4 : 0}px ${primero ? 4 : 0}px` }} />}
+                          {e.reales.has(c) && <div title={`Avance capturado la semana del ${fechaCorta(c)}`} style={{ position: 'absolute', top: 17, height: 6, left: 2, right: 2, background: '#1a1a2e', borderRadius: 3 }} />}
+                          {c === lunesHoy && <div style={{ position: 'absolute', top: 0, bottom: 0, left: Math.round(((dia(hoy) - dia(c)) / 7) * W), width: 2, background: '#C0203A' }} />}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {puedeCargar && filas.some(e => !e.plan_inicio || !e.plan_fin) && <div style={{ fontSize: 11, color: '#888', marginTop: 8 }}>Captura el inicio y fin planeados de cada etapa para ver su barra y si va atrasada.</div>}
+      </div>
+    );
+  })();
+
   // ---------------- HOJA DE UNA CATEGORÍA (como cada pestaña del Excel)
   const hojaCategoria = (cat) => {
     const conPrecioSemana = cat.id !== 'mano_obra';
@@ -608,11 +712,11 @@ function DetalleFrente({ frente, onVolver }) {
         <div style={{ fontSize: 12, color: '#888' }}>{[frente.desarrollos?.nombre, frente.etapa_desarrollo, frente.viviendas ? `${frente.viviendas} viviendas` : null, frente.lugar].filter(Boolean).join(' · ')}</div>
       </div>
       <div style={{ display: 'flex', gap: 2, borderBottom: '0.5px solid #e0e0e0', marginBottom: 16, overflowX: 'auto' }}>
-        {[{ id: 'resumen', label: 'Resumen' }, ...CATEGORIAS].map(t => (
+        {[{ id: 'resumen', label: 'Resumen' }, { id: 'gantt', label: 'Gantt' }, ...CATEGORIAS].map(t => (
           <button key={t.id} onClick={() => setTab(t.id)} style={{ padding: '9px 16px', border: 'none', background: 'none', cursor: 'pointer', fontSize: 13, whiteSpace: 'nowrap', fontWeight: tab === t.id ? 600 : 400, color: tab === t.id ? '#1a1a2e' : '#888', borderBottom: tab === t.id ? '2px solid #1a1a2e' : '2px solid transparent' }}>{t.label}</button>
         ))}
       </div>
-      {tab === 'resumen' ? resumenTab : hojaCategoria(CATEGORIAS.find(c => c.id === tab))}
+      {tab === 'resumen' ? resumenTab : tab === 'gantt' ? ganttTab : hojaCategoria(CATEGORIAS.find(c => c.id === tab))}
       {modalAmp && (
         <ModalAmpliacion etapa={modalAmp} ejecutado={modalAmp.ejc} onCerrar={() => setModalAmp(null)}
           onListo={(monto, motivo) => { avisar(['Gerente de Construcción', 'Super Admin'], 'Ampliación de presupuesto por autorizar', `${frente.nombre} · ${modalAmp.nombre} · ${$(monto)} · ${motivo}`); setModalAmp(null); cargar(); }} />
