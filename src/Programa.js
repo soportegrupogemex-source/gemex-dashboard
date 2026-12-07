@@ -42,17 +42,21 @@ function Chip({ estatus }) {
 }
 
 // Celda editable: guarda al salir del campo (o con Enter). Si la base rechaza el cambio, regresa al valor anterior.
+// Cantidades, precios y unidades admiten hasta 8 decimales.
+const DEC = 1e8;
+const a8 = (n) => Math.round(n * DEC) / DEC;
 function Celda({ valor, onGuardar, numero = false, disabled = false, ancho = 74, placeholder = '', alinear = 'right', title }) {
-  const mostrar = (v) => (numero && v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? String(Math.round(Number(v) * 10000) / 10000) : (v ?? ''));
+  const mostrar = (v) => (numero && v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? String(a8(Number(v))) : (v ?? ''));
   const [t, setT] = useState(mostrar(valor));
   useEffect(() => { setT(mostrar(valor)); }, [valor]); // eslint-disable-line react-hooks/exhaustive-deps
   const confirmar = async () => {
     const limpio = String(t).trim();
     if (numero) {
-      const n = limpio === '' ? null : Number(limpio.replace(/,/g, ''));
+      const crudo = limpio === '' ? null : Number(limpio.replace(/,/g, ''));
+      const n = crudo === null || !Number.isFinite(crudo) ? crudo : a8(crudo);
       if (limpio !== '' && !Number.isFinite(n)) { setT(mostrar(valor)); return; }
       const antes = valor === null || valor === undefined || valor === '' ? null : Number(valor);
-      if (n === antes || (n !== null && antes !== null && Math.abs(n - antes) < 0.00005)) return;
+      if (n === antes || (n !== null && antes !== null && Math.abs(n - antes) < 0.5 / DEC)) return;
       const ok = await onGuardar(n);
       if (ok === false) setT(mostrar(valor));
     } else {
@@ -62,7 +66,7 @@ function Celda({ valor, onGuardar, numero = false, disabled = false, ancho = 74,
     }
   };
   return (
-    <input value={t} disabled={disabled} placeholder={placeholder} title={title}
+    <input value={t} disabled={disabled} placeholder={placeholder} title={title || (numero && t !== '' ? String(t) : undefined)}
       inputMode={numero ? 'decimal' : undefined}
       onChange={e => setT(e.target.value)} onBlur={confirmar}
       onKeyDown={e => { if (e.key === 'Enter') e.target.blur(); if (e.key === 'Escape') { setT(mostrar(valor)); e.target.blur(); } }}
@@ -549,8 +553,8 @@ function DetalleFrente({ frente, onVolver }) {
                                   </div>
                                 </td>
                                 <td style={td}><Celda valor={p.unidad} onGuardar={v => guardarPartida(p, 'unidad', v)} disabled={!editaPres} ancho={60} alinear="left" /></td>
-                                <td style={td}><Celda valor={p.precio} numero onGuardar={v => guardarPartida(p, 'precio', v)} disabled={!editaPres} ancho={80} /></td>
-                                <td style={td}><Celda valor={p.cantidad} numero onGuardar={v => guardarPartida(p, 'cantidad', v)} disabled={!editaPres} ancho={80} /></td>
+                                <td style={td}><Celda valor={p.precio} numero onGuardar={v => guardarPartida(p, 'precio', v)} disabled={!editaPres} ancho={104} /></td>
+                                <td style={td}><Celda valor={p.cantidad} numero onGuardar={v => guardarPartida(p, 'cantidad', v)} disabled={!editaPres} ancho={104} /></td>
                                 <td style={{ ...td, fontWeight: 600 }}>{$(presP(p))}{Number(p.ampliado) > 0 && <div style={{ fontSize: 10, color: '#B45309', fontWeight: 400 }} title="Presupuesto extra autorizado por una requisición que rebasó">+{$(p.ampliado)}</div>}</td>
                                 <td style={{ ...td, textAlign: 'left' }}>
                                   {puedeCompras && e.estatus !== 'cerrada'
