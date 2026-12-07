@@ -76,6 +76,8 @@ export default function HistorialMovimientos({ miRol, miAgente }) {
   const [loading, setLoading] = useState(true);
   const [filtroTipo, setFiltroTipo] = useState('');
   const [filtroDesarrollo, setFiltroDesarrollo] = useState('');
+  // Etapa o torre de la unidad (inventario.estructura): Etapa 1, Etapa 2, Torre 1...
+  const [filtroEtapa, setFiltroEtapa] = useState('');
   const [buscar, setBuscar] = useState('');
   const [desarrollos, setDesarrollos] = useState([]);
   const [editando, setEditando] = useState(null);
@@ -316,7 +318,9 @@ export default function HistorialMovimientos({ miRol, miAgente }) {
       if (filtroDia) fechaOk = fechaOk && !!fecha && fecha.getDate() === parseInt(filtroDia);
       if (filtroMes) fechaOk = fechaOk && !!fecha && fecha.getMonth() + 1 === parseInt(filtroMes);
       if (filtroAnio) fechaOk = fechaOk && !!fecha && fecha.getFullYear() === parseInt(filtroAnio);
-      return textOk && fechaOk;
+      const etapaMov = estructurasPorUnidad[m.unidad_id] || '';
+      const etapaOk = !filtroEtapa || (filtroEtapa === SIN_ETAPA ? !etapaMov : etapaMov === filtroEtapa);
+      return textOk && fechaOk && etapaOk;
     })
     .sort((a, b) => {
       const va = getValorOrden(a, ordenCol);
@@ -325,6 +329,16 @@ export default function HistorialMovimientos({ miRol, miAgente }) {
       return ordenDir === 'asc' ? va - vb : vb - va;
     });
 
+  const etapasDisponibles = [...new Set(movimientos.map(m => estructurasPorUnidad[m.unidad_id]).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+  const haySinEtapa = movimientos.some(m => !estructurasPorUnidad[m.unidad_id]);
+  const opcionesEtapa = (
+    <>
+      <option value=''>Todas las etapas</option>
+      {etapasDisponibles.map(e => <option key={e} value={e}>{e}</option>)}
+      {haySinEtapa && etapasDisponibles.length > 0 && <option value={SIN_ETAPA}>Sin etapa</option>}
+    </>
+  );
   const movsPagina = movsFiltrados.slice(pagina * POR_PAGINA, (pagina + 1) * POR_PAGINA);
   const totalVendidas = movsFiltrados.filter(m => m.tipo === 'Vendida').length;
   const totalMonto = movsFiltrados.filter(m => m.tipo === 'Vendida').reduce((s,m) => s + Number(m.monto||0), 0);
@@ -653,10 +667,14 @@ export default function HistorialMovimientos({ miRol, miAgente }) {
                 <option value=''>Todos los tipos</option>
                 {TIPOS.map(t => <option key={t} value={t}>{t}</option>)}
               </select>
-              <select value={filtroDesarrollo} onChange={e => { setFiltroDesarrollo(e.target.value); setPagina(0); }}
+              <select value={filtroDesarrollo} onChange={e => { setFiltroDesarrollo(e.target.value); setFiltroEtapa(''); setPagina(0); }}
                 style={{ width: '100%', padding: '10px', border: '0.5px solid #ddd', borderRadius: '6px', fontSize: '14px', background: '#fff' }}>
                 <option value=''>Todos los desarrollos</option>
                 {desarrollos.map(d => <option key={d.id} value={d.nombre}>{d.nombre}</option>)}
+              </select>
+              <select value={filtroEtapa} onChange={e => { setFiltroEtapa(e.target.value); setPagina(0); }}
+                style={{ width: '100%', padding: '10px', border: '0.5px solid #ddd', borderRadius: '6px', fontSize: '14px', background: '#fff' }}>
+                {opcionesEtapa}
               </select>
               <div style={{ fontSize: '11px', color: '#888', marginTop: '4px' }}>Filtrar por</div>
               <select value={filtroCampoFecha} onChange={e => { setFiltroCampoFecha(e.target.value); setPagina(0); }}
@@ -702,9 +720,12 @@ export default function HistorialMovimientos({ miRol, miAgente }) {
             <option value=''>Todos los tipos</option>
             {TIPOS.map(t => <option key={t} value={t}>{t}</option>)}
           </select>
-          <select value={filtroDesarrollo} onChange={e => { setFiltroDesarrollo(e.target.value); setPagina(0); }} style={filtroStyle}>
+          <select value={filtroDesarrollo} onChange={e => { setFiltroDesarrollo(e.target.value); setFiltroEtapa(''); setPagina(0); }} style={filtroStyle}>
             <option value=''>Todos los desarrollos</option>
             {desarrollos.map(d => <option key={d.id} value={d.nombre}>{d.nombre}</option>)}
+          </select>
+          <select value={filtroEtapa} onChange={e => { setFiltroEtapa(e.target.value); setPagina(0); }} style={filtroStyle}>
+            {opcionesEtapa}
           </select>
           <div style={{ width: '1px', height: '28px', background: '#e0e0e0', margin: '0 4px' }} />
           <select value={filtroCampoFecha} onChange={e => { setFiltroCampoFecha(e.target.value); setPagina(0); }} style={filtroStyle}>
@@ -866,4 +887,5 @@ export default function HistorialMovimientos({ miRol, miAgente }) {
 
 const labelStyle = { fontSize: '11px', color: '#888', display: 'block', marginBottom: '6px', fontWeight: '500' };
 const inputStyle = { width: '100%', padding: '10px', border: '0.5px solid #ddd', borderRadius: '6px', fontSize: '14px', boxSizing: 'border-box', background: '#fff' };
+const SIN_ETAPA = '__sin_etapa__';
 const filtroStyle = { padding: '7px 12px', border: '0.5px solid #ddd', borderRadius: '6px', fontSize: '13px', background: '#fff' };
