@@ -31,6 +31,8 @@ const sumaDias = (s, n) => { const [y, m, d] = String(s).slice(0, 10).split('-')
 const trozos = (arr, n) => { const r = []; for (let i = 0; i < arr.length; i += n) r.push(arr.slice(i, i + n)); return r; };
 const fechaHora = (ts) => { if (!ts) return ''; const f = new Date(ts); return `${f.getDate()} ${MESES[f.getMonth()]} ${f.getFullYear()} ${String(f.getHours()).padStart(2, '0')}:${String(f.getMinutes()).padStart(2, '0')}`; };
 const Testigo = ({ por, en, claro }) => (por ? <div style={{ fontSize: 11, color: claro ? 'rgba(255,255,255,0.75)' : '#888', fontWeight: 400 }}>Última actualización: {por} · {fechaHora(en)}</div> : null);
+const fmtN = (n) => Number(n || 0).toLocaleString('es-MX', { maximumFractionDigits: 2 });
+const hoyISO = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const pct = (a, b) => (Number(b) > 0 ? Math.round((Number(a) / Number(b)) * 1000) / 10 : 0);
 
 async function correosDeRoles(roles) {
@@ -329,6 +331,7 @@ function DetalleFrente({ frente, onVolver }) {
   const [semanas, setSemanas] = useState([]);
   const [partidas, setPartidas] = useState([]);
   const [ejec, setEjec] = useState([]);
+  const [progr, setProgr] = useState([]);
   const [amp, setAmp] = useState([]);
   const [provs, setProvs] = useState([]);
   const [cargosP, setCargosP] = useState([]);
@@ -338,7 +341,7 @@ function DetalleFrente({ frente, onVolver }) {
   const [copiarA, setCopiarA] = useState(null); // { etapa, categoria? }
   const [cerradas, setCerradas] = useState({});
   const [nuevaEtapa, setNuevaEtapa] = useState('');
-  const [nuevaSemana, setNuevaSemana] = useState({ etiqueta: '', fecha: '' });
+  const [nuevaSemana, setNuevaSemana] = useState({ etiqueta: '', fecha: '', cuantas: 1 });
   const emailRef = useRef('');
   const nombreRef = useRef('');
   const [ultAct, setUltAct] = useState({ por: frente.ult_act_por, en: frente.ult_act_en });
@@ -369,7 +372,7 @@ function DetalleFrente({ frente, onVolver }) {
       if (et.error) throw et.error; if (se.error) throw se.error;
       if (fr.data) setUltAct({ por: fr.data.ult_act_por, en: fr.data.ult_act_en });
       const ids = et.data.map(e => e.id);
-      let ps = [], am = [], ej = [], cg = [];
+      let ps = [], am = [], ej = [], cg = [], pg = [];
       const pr = await supabase.from('obra_proveedores').select('id, nombre, activo, desarrollo_id').order('nombre');
       if (ids.length) {
         ps = await traerTodo(() => supabase.from('prog_partidas').select('*').in('etapa_id', ids).order('orden').order('created_at'));
@@ -377,10 +380,11 @@ function DetalleFrente({ frente, onVolver }) {
         if (a.error) throw a.error; am = a.data || [];
         for (const lote of trozos(ps.map(p => p.id), 120)) {
           ej = ej.concat(await traerTodo(() => supabase.from('prog_ejecucion').select('*').in('partida_id', lote).order('id')));
+          pg = pg.concat(await traerTodo(() => supabase.from('prog_programado').select('*').in('partida_id', lote).order('id')).catch(() => []));
           cg = cg.concat(await traerTodo(() => supabase.from('obra_requisicion_cargos').select('prog_partida_id, monto, obra_requisiciones!inner(estatus)').in('prog_partida_id', lote).order('id')));
         }
       }
-      setEtapas(et.data); setSemanas(se.data); setPartidas(ps); setAmp(am); setEjec(ej); setProvs(pr.data || []); setCargosP(cg); setError('');
+      setEtapas(et.data); setSemanas(se.data); setPartidas(ps); setAmp(am); setEjec(ej); setProgr(pg); setProvs(pr.data || []); setCargosP(cg); setError('');
     } catch (e) { setError(e.message || String(e)); } finally { setCargando(false); }
   }, [frente.id]);
   useEffect(() => { cargar(); }, [cargar]);
@@ -406,11 +410,26 @@ function DetalleFrente({ frente, onVolver }) {
   const pagadoP = (p) => pagos.get(p.id)?.pagado || 0;
   const porPagarP = (p) => pagos.get(p.id)?.porPagar || 0;
   const ejecP = useCallback((p) => semanas.reduce((s, w) => s + valor(p, w.id), 0), [semanas, valor]);
+  // Programa semanal (lo planeado) y avance en unidades
+  const progPor = useMemo(() => {
+    const m = new Map();
+    progr.forEach(r => { if (!m.has(r.partida_id)) m.set(r.partida_id, new Map()); m.get(r.partida_id).set(r.semana_id, r); });
+    return m;
+  }, [progr]);
+  const hoy = hoyISO();
+  const semHoy = useMemo(() => new Set(semanas.filter(w => w.fecha && String(w.fecha).slice(0, 10) <= hoy).map(w => w.id)), [semanas, hoy]);
+  const uProg = (p, sid) => Number(progPor.get(p.id)?.get(sid)?.unidades || 0);
+  const vProg = (p, sid) => uProg(p, sid) * Number(p.precio || 0);
+  const progUP = (p) => semanas.reduce((s, w) => s + uProg(p, w.id), 0);
+  const progUHoy = (p) => semanas.reduce((s, w) => s + (semHoy.has(w.id) ? uProg(p, w.id) : 0), 0);
+  const progVHoy = (p) => progUHoy(p) * Number(p.precio || 0);
+  const ejUP = (p) => { const m = ejPor.get(p.id); let t = 0; if (m) m.forEach(r => { t += Number(r.unidades || 0); }); return t; };
   const porEtapa = useMemo(() => etapas.map(e => {
     const ps = partidas.filter(p => p.etapa_id === e.id);
     const ampliado = amp.filter(a => a.etapa_id === e.id && a.estatus === 'autorizada').reduce((s, a) => s + Number(a.monto), 0);
-    return { ...e, ps, pres: ps.reduce((s, p) => s + presP(p), 0), ejc: ps.reduce((s, p) => s + ejecP(p), 0), pagado: ps.reduce((s, p) => s + pagadoP(p), 0), ampliado, tope: e.estatus === 'presupuesto' ? null : Number(e.tope || 0) + ampliado };
-  }), [etapas, partidas, amp, ejecP, pagos]); // eslint-disable-line react-hooks/exhaustive-deps
+    return { ...e, ps, pres: ps.reduce((s, p) => s + presP(p), 0), ejc: ps.reduce((s, p) => s + ejecP(p), 0), pagado: ps.reduce((s, p) => s + pagadoP(p), 0), ampliado, tope: e.estatus === 'presupuesto' ? null : Number(e.tope || 0) + ampliado,
+      progTot: ps.reduce((s, p) => s + progUP(p) * Number(p.precio || 0), 0), progHoy: ps.reduce((s, p) => s + progVHoy(p), 0) };
+  }), [etapas, partidas, amp, ejecP, pagos, progPor, semHoy]); // eslint-disable-line react-hooks/exhaustive-deps
   const total = useMemo(() => ({ pres: porEtapa.reduce((s, e) => s + e.pres, 0), ejc: porEtapa.reduce((s, e) => s + e.ejc, 0) }), [porEtapa]);
 
   // ---- acciones
@@ -447,12 +466,19 @@ function DetalleFrente({ frente, onVolver }) {
     if (er) alert(er.message); else cargar();
   };
   const agregarSemana = async () => {
+    // Se pueden agregar varias de una vez, para programar las semanas que vienen.
+    const n = Math.max(1, Math.min(104, parseInt(nuevaSemana.cuantas, 10) || 1));
     const ult = semanas[semanas.length - 1];
-    const etiqueta = nuevaSemana.etiqueta.trim() || `Semana ${semanas.length + 1}`;
-    const fecha = nuevaSemana.fecha || (ult?.fecha ? sumaDias(ult.fecha, 7) : (frente.fecha_arranque || null));
-    const { error: er } = await supabase.from('prog_semanas').insert({ frente_id: frente.id, orden: semanas.reduce((m, s) => Math.max(m, Number(s.orden)), 0) + 1, etiqueta, fecha });
+    const orden0 = semanas.reduce((m, s) => Math.max(m, Number(s.orden)), 0);
+    const fecha0 = nuevaSemana.fecha || (ult?.fecha ? sumaDias(ult.fecha, 7) : (frente.fecha_arranque || null));
+    const filas = Array.from({ length: n }, (_, i) => ({
+      frente_id: frente.id, orden: orden0 + i + 1,
+      etiqueta: n === 1 && nuevaSemana.etiqueta.trim() ? nuevaSemana.etiqueta.trim() : `Semana ${semanas.length + i + 1}`,
+      fecha: fecha0 ? sumaDias(fecha0, 7 * i) : null,
+    }));
+    const { error: er } = await supabase.from('prog_semanas').insert(filas);
     if (er) { alert(er.message); return; }
-    setNuevaSemana({ etiqueta: '', fecha: '' }); cargar();
+    setNuevaSemana({ etiqueta: '', fecha: '', cuantas: 1 }); cargar();
   };
   const eliminarFrente = async () => {
     if (!window.confirm(`¿Eliminar el frente ${frente.nombre} con todo lo que tiene cargado? Solo se puede si ninguna etapa está abierta.`)) return;
@@ -496,6 +522,14 @@ function DetalleFrente({ frente, onVolver }) {
     const { data, error: er } = await supabase.from('prog_ejecucion').upsert(fila, { onConflict: 'partida_id,semana_id' }).select().single();
     if (er) { alert(er.message); return false; }
     setEjec(prev => [...prev.filter(r => !(r.partida_id === p.id && r.semana_id === sem.id)), data]);
+    marcarLocal(p.etapa_id);
+    return true;
+  };
+  const guardarProg = async (p, sem, v) => {
+    const fila = { partida_id: p.id, semana_id: sem.id, unidades: v ?? 0, actualizado_por: emailRef.current || null, updated_at: new Date().toISOString() };
+    const { data, error: er } = await supabase.from('prog_programado').upsert(fila, { onConflict: 'partida_id,semana_id' }).select().single();
+    if (er) { alert(er.message); return false; }
+    setProgr(prev => [...prev.filter(r => !(r.partida_id === p.id && r.semana_id === sem.id)), data]);
     marcarLocal(p.etapa_id);
     return true;
   };
@@ -554,7 +588,7 @@ function DetalleFrente({ frente, onVolver }) {
                   <td style={{ ...td, textAlign: 'left' }}><Chip estatus={e.estatus} />{cerca && <span style={{ marginLeft: 6, fontSize: 11, color: '#C0392B', fontWeight: 600 }}>Cerca del tope</span>}</td>
                   <td style={td}>{$(e.pres)}</td>
                   <td style={td}>{e.tope === null ? '—' : $(e.tope)}{e.ampliado > 0 && <div style={{ fontSize: 10, color: '#888' }}>incluye {$(e.ampliado)} de ampliación</div>}</td>
-                  <td style={td}>{$(e.ejc)}</td>
+                  <td style={td}>{$(e.ejc)}{e.progTot > 0 && <div style={{ fontSize: 10, color: e.ejc + 0.5 < e.progHoy ? '#C0392B' : '#888' }}>programa a hoy {$(e.progHoy)}{e.ejc + 0.5 < e.progHoy ? ` · atraso ${$(e.progHoy - e.ejc)}` : ''}</div>}</td>
                   <td style={td}>{$(e.pagado)}</td>
                   <td style={{ ...td, fontWeight: 600, color: e.pres - e.ejc < 0 ? '#C0392B' : undefined }}>{$(e.pres - e.ejc)}</td>
                   <td style={td}>{$(e.ejc - e.pagado)}</td>
@@ -609,14 +643,28 @@ function DetalleFrente({ frente, onVolver }) {
               {semanas.map(s => <td key={s.id} style={{ ...td, fontWeight: 700 }}>{$(partidas.reduce((a, p) => a + valor(p, s.id), 0))}</td>)}
             </tr>
             {semanas.length > 0 && (() => {
-              let acum = 0;
+              let acum = 0, acumP = 0;
               const acums = semanas.map(s => (acum += partidas.reduce((a, p) => a + valor(p, s.id), 0)));
+              const progSem = semanas.map(s => partidas.reduce((a, p) => a + vProg(p, s.id), 0));
+              const acumsP = progSem.map(v => (acumP += v));
               const vacias = <td style={td}></td>;
               return (
                 <>
                   <tr>
+                    <td style={{ ...td, ...sticky, color: '#555' }}>Programado de la semana</td>{vacias}{vacias}{vacias}{vacias}{vacias}
+                    {progSem.map((v, i) => <td key={semanas[i].id} style={{ ...td, color: '#555' }}>{v ? $(v) : '-'}</td>)}
+                  </tr>
+                  <tr>
+                    <td style={{ ...td, ...sticky, color: '#555' }}>Programado acumulado</td>{vacias}{vacias}{vacias}{vacias}{vacias}
+                    {acumsP.map((v, i) => <td key={semanas[i].id} style={{ ...td, color: '#555' }}>{$(v)}</td>)}
+                  </tr>
+                  <tr>
                     <td style={{ ...td, ...sticky, color: '#555' }}>Avanzado acumulado</td>{vacias}{vacias}{vacias}{vacias}{vacias}
                     {acums.map((v, i) => <td key={semanas[i].id} style={{ ...td, color: '#555' }}>{$(v)}</td>)}
+                  </tr>
+                  <tr>
+                    <td style={{ ...td, ...sticky, fontWeight: 600 }} title="Avanzado acumulado menos programado acumulado">Avanzado vs programa</td>{vacias}{vacias}{vacias}{vacias}{vacias}
+                    {acums.map((v, i) => { const d = v - acumsP[i]; return <td key={semanas[i].id} style={{ ...td, fontWeight: 600, color: d < -0.5 ? '#C0392B' : d > 0.5 ? '#27500A' : '#555' }}>{acumsP[i] ? `${d > 0 ? '+' : ''}${$(d)}` : '-'}</td>; })}
                   </tr>
                   <tr>
                     <td style={{ ...td, ...sticky, fontWeight: 700 }}>Por devengar al cierre</td>{vacias}{vacias}{vacias}{vacias}{vacias}
@@ -638,7 +686,8 @@ function DetalleFrente({ frente, onVolver }) {
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <input value={nuevaSemana.etiqueta} onChange={e => setNuevaSemana({ ...nuevaSemana, etiqueta: e.target.value })} placeholder={`Semana ${semanas.length + 1}`} style={{ ...inp, padding: '8px 10px', width: 150 }} />
           <input type="date" value={nuevaSemana.fecha} onChange={e => setNuevaSemana({ ...nuevaSemana, fecha: e.target.value })} style={{ ...inp, padding: '7px 10px' }} />
-          <button onClick={agregarSemana} style={btn}>Agregar semana</button>
+          <input type="number" min={1} max={104} value={nuevaSemana.cuantas} onChange={e => setNuevaSemana({ ...nuevaSemana, cuantas: e.target.value })} title="Cuántas semanas agregar (cada una 7 días después de la anterior)" style={{ ...inp, padding: '8px 10px', width: 64 }} />
+          <button onClick={agregarSemana} style={btn}>{Number(nuevaSemana.cuantas) > 1 ? `Agregar ${nuevaSemana.cuantas} semanas` : 'Agregar semana'}</button>
         </div>
       )}
       {puedeCargar && <div style={{ marginTop: 28 }}><button onClick={eliminarFrente} style={{ ...btn, color: '#C0392B' }}>Eliminar frente</button></div>}
@@ -657,12 +706,16 @@ function DetalleFrente({ frente, onVolver }) {
       const base = e.tope ?? e.pres;
       const real = base > 0 ? Math.min(100, (e.ejc / base) * 100) : 0;
       let esperado = null, estado = null;
-      if (e.plan_inicio && e.plan_fin) {
+      // Con programa semanal cargado, lo esperado a hoy sale de ahí; si no, del tiempo transcurrido entre inicio y fin planeados.
+      if (e.progTot > 0) esperado = Math.max(0, Math.min(100, (e.progHoy / e.progTot) * 100));
+      else if (e.plan_inicio && e.plan_fin) {
         const total = dia(e.plan_fin) - dia(e.plan_inicio) + 1;
         esperado = Math.max(0, Math.min(100, ((dia(hoy) - dia(e.plan_inicio) + 1) / total) * 100));
+      }
+      if (esperado !== null) {
         if (e.estatus === 'cerrada') estado = { txt: 'Terminada', color: '#475569', fondo: '#EEF2F6' };
-        else if (hoy < e.plan_inicio) estado = { txt: 'Por iniciar', color: '#555', fondo: '#f1f1f1' };
-        else if ((hoy > e.plan_fin && real < 99.5) || real + 10 < esperado) estado = { txt: 'Atrasada', color: '#C0392B', fondo: '#FDECEC' };
+        else if (e.plan_inicio && hoy < e.plan_inicio && real === 0) estado = { txt: 'Por iniciar', color: '#555', fondo: '#f1f1f1' };
+        else if ((e.plan_fin && hoy > e.plan_fin && real < 99.5) || real + (e.progTot > 0 ? 5 : 10) < esperado) estado = { txt: 'Atrasada', color: '#C0392B', fondo: '#FDECEC' };
         else estado = { txt: 'En tiempo', color: '#27500A', fondo: '#EAF3DE' };
       }
       return { ...e, reales, real, esperado, estado };
@@ -752,7 +805,7 @@ function DetalleFrente({ frente, onVolver }) {
   // ---------------- HOJA DE UNA CATEGORÍA (como cada pestaña del Excel)
   const hojaCategoria = (cat) => {
     const conPrecioSemana = cat.id !== 'mano_obra';
-    const colsSem = conPrecioSemana ? 3 : 2;
+    const colsSem = conPrecioSemana ? 4 : 3;
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {porEtapa.length === 0 && <div style={{ color: '#888', fontSize: 13 }}>Primero agrega una etapa en Resumen.</div>}
@@ -785,17 +838,17 @@ function DetalleFrente({ frente, onVolver }) {
                           <th style={{ ...th, ...sticky, background: '#f6f6f6', minWidth: 230 }} rowSpan={2}>Descripción</th>
                           <th style={th} rowSpan={2}>Unidad</th><th style={th} rowSpan={2}>Precio</th><th style={th} rowSpan={2}>Cantidad</th><th style={th} rowSpan={2}>Programado</th><th style={{ ...th, textAlign: 'left' }} rowSpan={2}>Proveedor</th>
                           {semanas.map(s => <th key={s.id} style={{ ...th, textAlign: 'center', borderLeft: '0.5px solid #e0e0e0' }} colSpan={colsSem}>{s.etiqueta} <span style={{ fontWeight: 400, color: '#999' }}>{fechaCorta(s.fecha)}</span></th>)}
-                          <th style={{ ...th, borderLeft: '0.5px solid #e0e0e0' }} rowSpan={2}>Avanzado</th><th style={th} rowSpan={2} title="Requisiciones pagadas cargadas a la partida">Pagado</th><th style={th} rowSpan={2} title="Programado menos lo avanzado">Por devengar</th><th style={th} rowSpan={2} title="Avanzado que todavía no se paga">Avanzado sin pagar</th>
+                          <th style={{ ...th, borderLeft: '0.5px solid #e0e0e0' }} rowSpan={2}>Avanzado</th><th style={th} rowSpan={2} title="Unidades reales acumuladas contra la cantidad de la partida, y lo programado a hoy">Avance en unidades</th><th style={th} rowSpan={2} title="Requisiciones pagadas cargadas a la partida">Pagado</th><th style={th} rowSpan={2} title="Programado menos lo avanzado">Por devengar</th><th style={th} rowSpan={2} title="Avanzado que todavía no se paga">Avanzado sin pagar</th>
                         </tr>
                         <tr>{semanas.map(s => (
                           <React.Fragment key={s.id}>
-                            <th style={{ ...th, borderLeft: '0.5px solid #e0e0e0' }}>Unid.</th>{conPrecioSemana && <th style={th}>Precio</th>}<th style={th}>Valor</th>
+                            <th style={{ ...th, borderLeft: '0.5px solid #e0e0e0', color: '#1D4ED8' }} title="Unidades programadas para esa semana">Prog.</th><th style={th} title="Unidades reales de esa semana">Real</th>{conPrecioSemana && <th style={th}>Precio</th>}<th style={th}>Valor</th>
                           </React.Fragment>
                         ))}</tr>
                       </thead>
                       <tbody>
                         {ps.map(p => {
-                          const filaGrupo = p.grupo && p.grupo !== grupoPrev ? <tr key={`g-${p.id}`}><td colSpan={10 + semanas.length * colsSem} style={{ ...td, textAlign: 'left', fontSize: 11, fontWeight: 700, color: '#888', background: '#fafafa' }}>{p.grupo}</td></tr> : null;
+                          const filaGrupo = p.grupo && p.grupo !== grupoPrev ? <tr key={`g-${p.id}`}><td colSpan={11 + semanas.length * colsSem} style={{ ...td, textAlign: 'left', fontSize: 11, fontWeight: 700, color: '#888', background: '#fafafa' }}>{p.grupo}</td></tr> : null;
                           grupoPrev = p.grupo || '__';
                           return (
                             <React.Fragment key={p.id}>
@@ -822,13 +875,25 @@ function DetalleFrente({ frente, onVolver }) {
                                   const r = ejPor.get(p.id)?.get(s.id);
                                   return (
                                     <React.Fragment key={s.id}>
-                                      <td style={{ ...td, borderLeft: '0.5px solid #f0f0f0' }}><Celda valor={r ? Number(r.unidades) || '' : ''} numero onGuardar={v => guardarEj(p, s, 'unidades', v)} disabled={!editaEj} ancho={62} /></td>
+                                      <td style={{ ...td, borderLeft: '0.5px solid #f0f0f0', background: '#F5F8FD' }}><Celda valor={uProg(p, s.id) || ''} numero onGuardar={v => guardarProg(p, s, v)} disabled={!editaPres} ancho={58} title="Unidades programadas para esa semana" /></td>
+                                      <td style={td}><Celda valor={r ? Number(r.unidades) || '' : ''} numero onGuardar={v => guardarEj(p, s, 'unidades', v)} disabled={!editaEj} ancho={62} /></td>
                                       {conPrecioSemana && <td style={td}><Celda valor={r?.precio ?? ''} numero placeholder={String(p.precio)} onGuardar={v => guardarEj(p, s, 'precio', v)} disabled={!editaEj} ancho={62} title="Precio real de esa semana (si es distinto al presupuestado)" /></td>}
-                                      <td style={{ ...td, color: valor(p, s.id) ? '#1a1a2e' : '#ccc' }}>{valor(p, s.id) ? $(valor(p, s.id)) : '-'}</td>
+                                      <td style={{ ...td, color: valor(p, s.id) ? '#1a1a2e' : '#ccc' }}>{valor(p, s.id) ? $(valor(p, s.id)) : '-'}{vProg(p, s.id) > 0 && <div style={{ fontSize: 10, color: '#1D4ED8' }}>prog. {$(vProg(p, s.id))}</div>}</td>
                                     </React.Fragment>
                                   );
                                 })}
                                 <td style={{ ...td, fontWeight: 600, borderLeft: '0.5px solid #f0f0f0' }}>{$(ejecP(p))}</td>
+                                <td style={{ ...td, minWidth: 150 }}>{(() => {
+                                  const cant = Number(p.cantidad || 0), real = ejUP(p), prog = progUP(p), progHoy = progUHoy(p);
+                                  const atraso = prog > 0 && real + 1e-9 < progHoy;
+                                  return (
+                                    <>
+                                      <div><strong style={{ color: cant > 0 && real > cant ? '#C0392B' : '#1a1a2e' }}>{cant > 0 ? `${pct(real, cant)}%` : '-'}</strong> <span style={{ color: '#555' }}>{fmtN(real)} de {fmtN(cant)} {p.unidad || ''}</span></div>
+                                      {prog > 0 && <div style={{ fontSize: 10, color: atraso ? '#C0392B' : '#1D4ED8' }}>programa a hoy {fmtN(progHoy)}{atraso ? ` · faltan ${fmtN(progHoy - real)}` : ''}</div>}
+                                      {prog > 0 && Math.abs(prog - cant) > 1e-6 && <div style={{ fontSize: 10, color: prog > cant ? '#C0392B' : '#888' }}>{prog > cant ? `programado ${fmtN(prog)}, más que la cantidad` : `sin programar ${fmtN(cant - prog)}`}</div>}
+                                    </>
+                                  );
+                                })()}</td>
                                 <td style={td} title={porPagarP(p) > 0 ? `En trámite de pago: ${$(porPagarP(p))}` : ''}>{pagadoP(p) ? $(pagadoP(p)) : '-'}{porPagarP(p) > 0 && <div style={{ fontSize: 10, color: '#1D4ED8' }}>en trámite {$(porPagarP(p))}</div>}</td>
                                 <td style={{ ...td, color: presP(p) - ejecP(p) < 0 ? '#C0392B' : '#555' }}>{$(presP(p) - ejecP(p))}</td>
                                 <td style={{ ...td, color: '#555' }}>{ejecP(p) - pagadoP(p) ? $(ejecP(p) - pagadoP(p)) : '-'}</td>
@@ -836,13 +901,13 @@ function DetalleFrente({ frente, onVolver }) {
                             </React.Fragment>
                           );
                         })}
-                        {ps.length === 0 && <tr><td colSpan={10 + semanas.length * colsSem} style={{ ...td, textAlign: 'left', color: '#888', padding: 12 }}>Sin partidas en esta categoría.</td></tr>}
+                        {ps.length === 0 && <tr><td colSpan={11 + semanas.length * colsSem} style={{ ...td, textAlign: 'left', color: '#888', padding: 12 }}>Sin partidas en esta categoría.</td></tr>}
                         <tr>
                           <td style={{ ...td, ...sticky, fontWeight: 700 }}>Total</td><td style={td}></td><td style={td}></td><td style={td}></td><td style={{ ...td, fontWeight: 700 }}>{$(pres)}</td><td style={td}></td>
                           {semanas.map(s => (
-                            <React.Fragment key={s.id}><td style={td}></td>{conPrecioSemana && <td style={td}></td>}<td style={{ ...td, fontWeight: 700 }}>{$(ps.reduce((a, p) => a + valor(p, s.id), 0))}</td></React.Fragment>
+                            <React.Fragment key={s.id}><td style={{ ...td, background: '#F5F8FD', fontSize: 10, color: '#1D4ED8' }}>{ps.reduce((a, p) => a + vProg(p, s.id), 0) ? $(ps.reduce((a, p) => a + vProg(p, s.id), 0)) : ''}</td><td style={td}></td>{conPrecioSemana && <td style={td}></td>}<td style={{ ...td, fontWeight: 700 }}>{$(ps.reduce((a, p) => a + valor(p, s.id), 0))}</td></React.Fragment>
                           ))}
-                          <td style={{ ...td, fontWeight: 700 }}>{$(ejc)}</td><td style={{ ...td, fontWeight: 700 }}>{$(pag)}</td><td style={{ ...td, fontWeight: 700, color: pres - ejc < 0 ? '#C0392B' : undefined }}>{$(pres - ejc)}</td><td style={{ ...td, fontWeight: 700 }}>{$(ejc - pag)}</td>
+                          <td style={{ ...td, fontWeight: 700 }}>{$(ejc)}</td><td style={{ ...td, fontWeight: 700 }}>{pct(ejc, pres)}%</td><td style={{ ...td, fontWeight: 700 }}>{$(pag)}</td><td style={{ ...td, fontWeight: 700, color: pres - ejc < 0 ? '#C0392B' : undefined }}>{$(pres - ejc)}</td><td style={{ ...td, fontWeight: 700 }}>{$(ejc - pag)}</td>
                         </tr>
                       </tbody>
                     </table>
