@@ -15,7 +15,7 @@ export async function descargarRequisicionPdf({ req, lineas, torres, etiquetaTor
   if (logo) { const h = 32; doc.addImage(logo.data, 'JPEG', 40, 28, h * (logo.w / logo.h), h); }
   doc.setFont('helvetica', 'bold').setFontSize(15).text('REQUISICIÓN DE PAGO', W / 2, 48, { align: 'center' });
   doc.setFontSize(9).setFont('helvetica', 'normal');
-  doc.text(`FOLIO ${req.folio}`, W - 40, 36, { align: 'right' });
+  doc.text(req.numero ? `No. ${req.numero}` : `FOLIO ${req.folio}`, W - 40, 36, { align: 'right' });
   doc.text(`SEMANA ${req.semana ?? ''}`, W - 40, 48, { align: 'right' });
   doc.text(`PERIODO ${req.periodo || ''}`, W - 40, 60, { align: 'right' });
 
@@ -58,5 +58,5 @@ export async function descargarRequisicionPdf({ req, lineas, torres, etiquetaTor
   doc.setDrawColor(120).line(W / 2 - 100, y + 52, W / 2 + 100, y + 52);
   doc.setFont('helvetica', 'normal').text((autorizo || '').toUpperCase(), W / 2, y + 64, { align: 'center' });
   doc.text('DIRECCIÓN ADMINISTRATIVA', W / 2, y + 76, { align: 'center' });
-  doc.save(`Requisicion-${req.folio}-${String(req.razon_social || '').replace(/[^A-Za-z0-9]+/g, '-').slice(0, 30)}.pdf`);
+  doc.save(`Requisicion-${req.numero || req.folio}-${String(req.razon_social || '').replace(/[^A-Za-z0-9]+/g, '-').slice(0, 30)}.pdf`);
 }

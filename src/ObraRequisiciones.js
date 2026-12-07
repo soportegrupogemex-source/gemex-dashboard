@@ -28,6 +28,8 @@ const ESTATUS_PEDIDO = {
 };
 const FORMAS = { cheque: 'Cheque', transferencia: 'Transferencia', efectivo: 'Efectivo' };
 const NOMBRE_CAT = { mano_obra: 'Mano de obra', materiales: 'Materiales', subcontratos: 'Subcontratos', maquinaria: 'Maquinaria', indirectos: 'Indirectos' };
+// Número visible de la requisición: consecutivo por desarrollo (ARR-0001); el folio interno queda de respaldo.
+export const numReq = (r) => r?.numero || `#${r?.folio ?? ''}`;
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 const letrasTorres = (cargos) => {  // Torre X o Manzana X -> X
@@ -60,7 +62,7 @@ function EncabezadoLogo({ folio, titulo = 'REQUISICIÓN DE PAGO' }) {
       <img src={`${process.env.PUBLIC_URL}/${EMPRESA.logo}`} alt={EMPRESA.nombre} style={{ height: 36, width: 'auto' }} />
       <div style={{ textAlign: 'right' }}>
         <div style={{ fontSize: 13, fontWeight: 700, color: '#1a1a2e', letterSpacing: 0.5 }}>{titulo}</div>
-        {folio && <div style={{ fontSize: 11, color: '#888' }}>Folio {folio}</div>}
+        {folio && <div style={{ fontSize: 11, color: '#888' }}>{String(folio).startsWith('#') ? `Folio ${folio}` : `No. ${folio}`}</div>}
       </div>
     </div>
   );
@@ -386,7 +388,7 @@ function DetallePedido({ pedido, cat, puedeCompras, puedePedir, miCorreo, onCerr
       {pedido.notas && <div style={{ fontSize: 12, color: '#555', marginBottom: 8 }}><b>Notas:</b> {pedido.notas}</div>}
       {pagos.length > 0 && (
         <div style={{ fontSize: 12, marginBottom: 8 }}><b>Requisiciones de pago de este pedido:</b>{' '}
-          {pagos.map(r => <span key={r.id} style={{ marginRight: 10 }}>#{r.folio} · {r.razon_social} · {$(r.total)} <Chip e={r.estatus} /></span>)}
+          {pagos.map(r => <span key={r.id} style={{ marginRight: 10 }}>{numReq(r)} · {r.razon_social} · {$(r.total)} <Chip e={r.estatus} /></span>)}
         </div>
       )}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
@@ -604,18 +606,18 @@ function DetalleRequisicion({ req, puedeAutorizarRebasa, puedePagar, miCorreo, m
     return data;
   };
   const autorizar = async () => {
-    if (!window.confirm(`¿Autorizar que la requisición #${req.folio} rebase el presupuesto por ${$((req.rebasa_detalle || []).reduce((t, d) => t + Number(d.exceso || 0), 0))}?`)) return;
+    if (!window.confirm(`¿Autorizar que la requisición ${numReq(req)} rebase el presupuesto por ${$((req.rebasa_detalle || []).reduce((t, d) => t + Number(d.exceso || 0), 0))}?`)) return;
     const r = await rpc('req_autorizar_rebasa', { p_id: req.id, p_autorizar: true, p_motivo: null }, 'No se pudo autorizar');
     if (!r) return;
-    if (r.estatus === 'autorizada') enviarPush({ correos: [...await correosDeRoles(['Tesorería']), solicitanteCorreo].filter(Boolean), title: `Requisición #${req.folio} autorizada`, body: `${req.razon_social} · ${$(req.total)} · lista para pagar`, url: '/' });
-    else enviarPush({ correos: await correosDeRoles(miRol === 'Super Admin' ? ['Gerente de Construcción'] : ['Super Admin']), title: `Requisición #${req.folio} espera tu autorización`, body: `${req.razon_social} · ${$(req.total)} · rebasa el presupuesto`, url: '/' });
+    if (r.estatus === 'autorizada') enviarPush({ correos: [...await correosDeRoles(['Tesorería']), solicitanteCorreo].filter(Boolean), title: `Requisición ${numReq(req)} autorizada`, body: `${req.razon_social} · ${$(req.total)} · lista para pagar`, url: '/' });
+    else enviarPush({ correos: await correosDeRoles(miRol === 'Super Admin' ? ['Gerente de Construcción'] : ['Super Admin']), title: `Requisición ${numReq(req)} espera tu autorización`, body: `${req.razon_social} · ${$(req.total)} · rebasa el presupuesto`, url: '/' });
     onCambio();
   };
   const rechazar = async () => {
     const motivo = window.prompt('Motivo del rechazo:', '');
     if (!motivo || !motivo.trim()) return;
     if (await rpc('req_autorizar_rebasa', { p_id: req.id, p_autorizar: false, p_motivo: motivo }, 'No se pudo rechazar')) {
-      enviarPush({ correos: [solicitanteCorreo].filter(Boolean), title: `Requisición #${req.folio} rechazada`, body: motivo.trim(), url: '/' });
+      enviarPush({ correos: [solicitanteCorreo].filter(Boolean), title: `Requisición ${numReq(req)} rechazada`, body: motivo.trim(), url: '/' });
       onCambio();
     }
   };
@@ -628,11 +630,11 @@ function DetalleRequisicion({ req, puedeAutorizarRebasa, puedePagar, miCorreo, m
     const { error } = await supabase.rpc('obra_pagar_requisicion', { p_id: req.id, p_fecha: fecha, p_comprobante: path });
     setOcupado(false);
     if (error) { await supabase.storage.from('obra').remove([path]); alert('No se pudo registrar el pago: ' + error.message); return; }
-    enviarPush({ correos: [solicitanteCorreo].filter(Boolean), title: `Requisición #${req.folio} pagada`, body: `${req.razon_social} · ${$(req.total)}`, url: '/' });
+    enviarPush({ correos: [solicitanteCorreo].filter(Boolean), title: `Requisición ${numReq(req)} pagada`, body: `${req.razon_social} · ${$(req.total)}`, url: '/' });
     onCambio();
   };
   const eliminar = async () => {
-    if (!window.confirm(`¿Eliminar la requisición #${req.folio}?`)) return;
+    if (!window.confirm(`¿Eliminar la requisición ${numReq(req)}?`)) return;
     if (await rpc('obra_eliminar_requisicion', { p_id: req.id }, 'No se pudo eliminar') !== null) onCambio();
   };
   const verComprobante = async () => {
@@ -645,8 +647,8 @@ function DetalleRequisicion({ req, puedeAutorizarRebasa, puedePagar, miCorreo, m
   const yaAutorice = miRol === 'Super Admin' ? !!req.aut_super_por : !!req.aut_gerente_por;
   const dato = (k, v) => v ? <div style={{ minWidth: 150 }}><div style={{ fontSize: 10, color: '#888' }}>{k}</div><div style={{ fontSize: 12, fontWeight: 600 }}>{v}</div></div> : null;
   return (
-    <Modal titulo={`Requisición #${req.folio}`} onCerrar={onCerrar} ancho={780}>
-      <EncabezadoLogo folio={req.folio} />
+    <Modal titulo={`Requisición ${numReq(req)}`} onCerrar={onCerrar} ancho={780}>
+      <EncabezadoLogo folio={numReq(req)} />
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
         <Chip e={req.estatus} />{req.rebasa && <span style={{ fontSize: 10, color: '#B45309', background: '#FFF4E5', padding: '2px 8px', borderRadius: 20 }}>Rebasó el presupuesto</span>}
         <span style={{ fontSize: 12, color: '#888' }}>{fechaCorta(req.fecha)} · hizo {nombreDe(req.solicitante)}</span>
@@ -781,7 +783,7 @@ export default function ObraRequisiciones() {
   const tabs = [['pendientes', 'Por autorizar', cuenta('solicitada')], ['porpagar', 'Por pagar', cuenta('autorizada')], ['pagadas', 'Pagadas', cuenta('pagada')], ['rechazadas', 'Rechazadas', cuenta('rechazada')], ['todas', 'Todas', reqs.length]];
   const filtro = { pendientes: 'solicitada', porpagar: 'autorizada', pagadas: 'pagada', rechazadas: 'rechazada' }[tab];
   const q = busca.trim().toLowerCase();
-  const lista = reqs.filter(r => (!filtro || r.estatus === filtro) && (!q || `${r.folio} ${r.razon_social} ${r.concepto} ${r.desarrollos?.nombre || ''}`.toLowerCase().includes(q)));
+  const lista = reqs.filter(r => (!filtro || r.estatus === filtro) && (!q || `${r.folio} ${r.numero || ''} ${r.razon_social} ${r.concepto} ${r.desarrollos?.nombre || ''}`.toLowerCase().includes(q)));
   const abiertaActual = abierta ? reqs.find(r => r.id === abierta) : null;
 
   const tabsPedido = [['abiertos', 'Abiertos', pedidos.filter(p => ['solicitada', 'en_compra'].includes(p.estatus)).length], ['surtidos', 'Surtidos', pedidos.filter(p => p.estatus === 'surtida').length], ['cancelados', 'Cancelados', pedidos.filter(p => p.estatus === 'cancelada').length], ['todos', 'Todos', pedidos.length]];
@@ -820,7 +822,7 @@ export default function ObraRequisiciones() {
           <div style={{ background: '#fff', border: '0.5px solid #e0e0e0', borderRadius: 12, overflow: 'hidden' }}>
             {lista.map((r, i) => (
               <div key={r.id} onClick={() => setAbierta(r.id)} style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '10px 14px', cursor: 'pointer', flexWrap: 'wrap', borderTop: i ? '0.5px solid #f0f0f0' : 'none' }}>
-                <b style={{ width: 44, fontSize: 13 }}>#{r.folio}</b>
+                <b style={{ width: 78, fontSize: 13 }}>{numReq(r)}</b>
                 <span style={{ width: 56, fontSize: 12, color: '#888' }}>{fechaCorta(r.fecha)}</span>
                 <div style={{ flex: '1 1 220px', minWidth: 0 }}>
                   <div style={{ fontSize: 13, fontWeight: 600, color: '#1a1a2e', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.razon_social}</div>
