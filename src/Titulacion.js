@@ -452,11 +452,12 @@ export default function Titulacion({ miRol, miAgente }) {
               <div key={u.id} onClick={() => abrirUnidad(u)}
                 style={{ background: esPorLiberar(u.id) ? '#FFFBF3' : '#fff', border: '0.5px solid #e0e0e0', borderRadius: '10px', padding: '12px 16px', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                 <div>
-                  <div style={{ fontSize: '14px', fontWeight: '600', color: '#1a1a2e' }}>
+                  <div style={{ fontSize: '15px', fontWeight: '700', color: '#1a1a2e' }}>
                     <span style={{ display: 'inline-block', minWidth: '26px', marginRight: '8px', textAlign: 'center', fontSize: '11px', fontWeight: '700', color: '#fff', background: '#1a1a2e', borderRadius: '20px', padding: '2px 8px' }}>{idx + 1}</span>
-                    {u.numero} — {u.desarrollo_nombre}
+                    Unidad {u.numero || '—'}
+                    <span style={{ fontSize: '12px', fontWeight: '400', color: '#888', marginLeft: '8px' }}>{u.desarrollo_nombre}</span>
                   </div>
-                  <div style={{ fontSize: '12px', color: '#888' }}>{compradores[u.id] || 'Sin comprador registrado'}</div>
+                  <div style={{ fontSize: '13px', color: '#555', marginTop: '2px' }}>{compradores[u.id] || 'Sin comprador registrado'}</div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                   {esPorLiberar(u.id) && <span title="Contado enviado a Titulación. Se pueden cargar documentos; no se cierra como Escriturado hasta que se libere." style={{ fontSize: '11px', padding: '4px 10px', borderRadius: '20px', background: '#FFF4E5', color: '#B45309', fontWeight: '700' }}>Por liberar</span>}
@@ -478,8 +479,8 @@ export default function Titulacion({ miRol, miAgente }) {
           style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.5)', zIndex: 2000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
           <div onClick={e => e.stopPropagation()}
             style={{ background: '#fff', borderRadius: '14px', padding: '1.5rem', width: '100%', maxWidth: '480px', maxHeight: '90vh', overflowY: 'auto' }}>
-            <div style={{ fontSize: '16px', fontWeight: '700', color: '#1a1a2e', marginBottom: '2px' }}>{unidadAbierta.numero} — {unidadAbierta.desarrollo_nombre}</div>
-            <div style={{ fontSize: '12px', color: '#888', marginBottom: '4px' }}>{compradores[unidadAbierta.id] || 'Sin comprador registrado'}</div>
+            <div style={{ fontSize: '17px', fontWeight: '700', color: '#1a1a2e', marginBottom: '2px' }}>Unidad {unidadAbierta.numero || '—'} <span style={{ fontSize: '12px', fontWeight: '400', color: '#888' }}>{unidadAbierta.desarrollo_nombre}</span></div>
+            <div style={{ fontSize: '13px', color: '#555', marginBottom: '6px' }}>{compradores[unidadAbierta.id] || 'Sin comprador registrado'}</div>
             <div style={{ fontSize: '11px', fontWeight: '700', color: '#fff', background: COLOR_ETAPA[calcularEtapa(form)], borderRadius: '20px', padding: '4px 12px', display: 'inline-block', marginBottom: '16px' }}>
               {calcularEtapa(form)}
             </div>
