@@ -157,14 +157,14 @@ export default function Inventario({ desarrollo, onBack }) {
   // conservan el resto de la gestión del inventario (estatus, datos de la
   // unidad), pero no el precio.
   const puedeCambiarPrecio = puede('inventario.cambiar_precio');
-  // Quien no es Super Admin solo mueve precios de estas estructuras en estos desarrollos
-  // (en Los Arrayanes, solo Etapa 1; la Etapa 2 la mueven los Super Admin).
+  // Quien no es Super Admin (aunque tenga el permiso de precios) solo mueve precios aquí:
+  // Los Arrayanes Etapa 1. Todo lo demás lo mueven los Super Admin.
   const ESTRUCTURAS_PRECIO_NO_SUPER = { 'Los Arrayanes': ['Etapa 1'] };
   const puedePrecioDe = (estructura) => {
     if (!puedeCambiarPrecio) return false;
     if (miRol === 'Super Admin') return true;
     const permitidas = ESTRUCTURAS_PRECIO_NO_SUPER[desarrollo.nombre];
-    return !permitidas || permitidas.includes((estructura || '').trim());
+    return !!permitidas && permitidas.includes((estructura || '').trim());
   };
   const estructuraOriginal = editandoId ? (unidades.find(x => x.id === editandoId)?.estructura || '') : null;
   const puedePrecioForm = puedePrecioDe(form.estructura) && (estructuraOriginal === null || puedePrecioDe(estructuraOriginal));
@@ -894,7 +894,7 @@ const { data } = await query.limit(5000);
                       ) : (
                         <span onClick={() => { if (puedePrecioDe(u.estructura)) { setEditandoPrecio(u.id); setPrecioTemp(u.precio_lista || ''); } }}
                           style={{ cursor: puedePrecioDe(u.estructura) ? 'pointer' : 'default', padding: '2px 6px', borderRadius: '4px', display: 'inline-block' }}
-                          title={puedePrecioDe(u.estructura) ? 'Click para editar precio' : (puedeCambiarPrecio ? 'El precio de esta etapa solo lo cambia un Super Admin' : '')}>
+                          title={puedePrecioDe(u.estructura) ? 'Click para editar precio' : (puedeCambiarPrecio ? 'Este precio solo lo cambia un Super Admin' : '')}>
                           {fmt(u.precio_lista)}
                           {puedePrecioDe(u.estructura) && <span style={{ marginLeft: '4px', fontSize: '11px', color: '#bbb' }}></span>}
                         </span>
