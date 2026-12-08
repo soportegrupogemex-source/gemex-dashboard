@@ -977,7 +977,8 @@ export default function Expedientes({ miRol, miAgente, soloEnviadosATitulacion =
     (!filtroDesarrollo || m.desarrollo_nombre === filtroDesarrollo) &&
     (!filtroTipoCompra || m.tipo_compra === filtroTipoCompra || etiquetaCredito(m) === filtroTipoCompra || (filtroTipoCompra === 'Banjercito + ISSFAM' && m.tipo_compra === 'Banjercito' && !!m.tiene_issfam)) &&
     (!filtroCompleto || (filtroCompleto === 'completos' ? m.expediente_completo === true : m.expediente_completo !== true))
-  );
+  ).sort((a, b) => String(a.desarrollo_nombre || '').localeCompare(String(b.desarrollo_nombre || ''), 'es', { numeric: true, sensitivity: 'base' })
+    || String(a.unidad_numero || '').localeCompare(String(b.unidad_numero || ''), 'es', { numeric: true, sensitivity: 'base' }));
 
   const rechazados = misDocumentosRechazados();
   const pendientesDeArchivar = movimientosDescarga.filter(necesitaArchivar);
