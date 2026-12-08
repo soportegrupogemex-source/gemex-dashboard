@@ -341,6 +341,7 @@ export default function HistorialMovimientos({ miRol, miAgente }) {
   );
   const movsPagina = movsFiltrados.slice(pagina * POR_PAGINA, (pagina + 1) * POR_PAGINA);
   const totalApartados = movsFiltrados.filter(m => m.tipo === 'Apartado').length;
+  const totalMontoApartado = movsFiltrados.filter(m => m.tipo === 'Apartado').reduce((s,m) => s + Number(m.monto||0), 0);
   const totalVendidas = movsFiltrados.filter(m => m.tipo === 'Vendida').length;
   const totalMonto = movsFiltrados.filter(m => m.tipo === 'Vendida').reduce((s,m) => s + Number(m.monto||0), 0);
 
@@ -355,9 +356,10 @@ export default function HistorialMovimientos({ miRol, miAgente }) {
     const resumen = proyectos.map(p => {
       const movs = movsFiltrados.filter(m => (m.desarrollo_nombre || 'Sin proyecto') === p);
       const apartados = movs.filter(m => m.tipo === 'Apartado').length;
+      const montoApartado = movs.filter(m => m.tipo === 'Apartado').reduce((s, m) => s + Number(m.monto || 0), 0);
       const vendidas = movs.filter(m => m.tipo === 'Vendida').length;
       const monto = movs.filter(m => m.tipo === 'Vendida').reduce((s, m) => s + Number(m.monto || 0), 0);
-      return { 'Proyecto': p, 'Movimientos': movs.length, 'Apartados': apartados, 'Vendidas': vendidas, 'Monto vendido': monto };
+      return { 'Proyecto': p, 'Movimientos': movs.length, 'Apartados': apartados, 'Monto apartado': montoApartado, 'Vendidas': vendidas, 'Monto vendido': monto };
     });
 
     const wb = XLSX.utils.book_new();
@@ -614,12 +616,16 @@ export default function HistorialMovimientos({ miRol, miAgente }) {
             <div style={{ fontSize: '10px', color: '#92400E' }}>Apartados</div>
             <div style={{ fontSize: isMobile ? '14px' : '18px', fontWeight: '700', color: '#92400E' }}>{totalApartados}</div>
           </div>
+          <div style={{ background: bgTipo.Apartado, borderRadius: '8px', padding: isMobile ? '6px 10px' : '8px 16px', textAlign: 'center' }}>
+            <div style={{ fontSize: '10px', color: '#92400E' }}>Monto apartado</div>
+            <div style={{ fontSize: isMobile ? '12px' : '18px', fontWeight: '700', color: '#92400E' }}>{fmt(totalMontoApartado)}</div>
+          </div>
           <div style={{ background: '#EAF3DE', borderRadius: '8px', padding: isMobile ? '6px 10px' : '8px 16px', textAlign: 'center' }}>
             <div style={{ fontSize: '10px', color: '#27500A' }}>Vendidas</div>
             <div style={{ fontSize: isMobile ? '14px' : '18px', fontWeight: '700', color: '#27500A' }}>{totalVendidas}</div>
           </div>
           <div style={{ background: '#EAF3DE', borderRadius: '8px', padding: isMobile ? '6px 10px' : '8px 16px', textAlign: 'center' }}>
-            <div style={{ fontSize: '10px', color: '#27500A' }}>Monto</div>
+            <div style={{ fontSize: '10px', color: '#27500A' }}>Monto vendido</div>
             <div style={{ fontSize: isMobile ? '12px' : '18px', fontWeight: '700', color: '#27500A' }}>{fmt(totalMonto)}</div>
           </div>
         </div>
