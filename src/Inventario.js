@@ -157,6 +157,17 @@ export default function Inventario({ desarrollo, onBack }) {
   // conservan el resto de la gestión del inventario (estatus, datos de la
   // unidad), pero no el precio.
   const puedeCambiarPrecio = puede('inventario.cambiar_precio');
+  // Quien no es Super Admin solo mueve precios de estas estructuras en estos desarrollos
+  // (en Los Arrayanes, solo Etapa 1; la Etapa 2 la mueven los Super Admin).
+  const ESTRUCTURAS_PRECIO_NO_SUPER = { 'Los Arrayanes': ['Etapa 1'] };
+  const puedePrecioDe = (estructura) => {
+    if (!puedeCambiarPrecio) return false;
+    if (miRol === 'Super Admin') return true;
+    const permitidas = ESTRUCTURAS_PRECIO_NO_SUPER[desarrollo.nombre];
+    return !permitidas || permitidas.includes((estructura || '').trim());
+  };
+  const estructuraOriginal = editandoId ? (unidades.find(x => x.id === editandoId)?.estructura || '') : null;
+  const puedePrecioForm = puedePrecioDe(form.estructura) && (estructuraOriginal === null || puedePrecioDe(estructuraOriginal));
   const puedeVerPrecioOculto = puede('inventario.ver_precio_vendidas');
   // FIX BUG DE SEGURIDAD: antes los botones "+ Cargar unidad", "Editar" y
   // "Eliminar" (menú "···" en escritorio y panel de detalle en móvil) no
@@ -228,9 +239,9 @@ const { data } = await query.limit(5000);
     const { precio_lista: _pl, precio_m2: _pm, ...baseSinPrecio } = base;
     let error;
     if (editandoId) {
-      ({ error } = await supabase.from('inventario').update(puedeCambiarPrecio ? base : baseSinPrecio).eq('id', editandoId));
+      ({ error } = await supabase.from('inventario').update(puedePrecioForm ? base : baseSinPrecio).eq('id', editandoId));
     } else {
-      ({ error } = await supabase.from('inventario').insert([{ ...(puedeCambiarPrecio ? base : { ...baseSinPrecio, precio_lista: 0, precio_m2: 0 }), desarrollo_id: desarrollo.id }]));
+      ({ error } = await supabase.from('inventario').insert([{ ...(puedePrecioForm ? base : { ...baseSinPrecio, precio_lista: 0, precio_m2: 0 }), desarrollo_id: desarrollo.id }]));
     }
     setGuardando(false);
     if (error) { alert('Error al guardar: ' + error.message); return; }
@@ -264,7 +275,7 @@ const { data } = await query.limit(5000);
   // FIX: registra quién y cuándo hizo el último cambio de precio —
   // solo visible para Super Admin en la tabla (columna "Editado por").
   const handleGuardarPrecio = async (id) => {
-    if (!puedeCambiarPrecio) return; // FIX: respaldo de seguridad
+    if (!puedePrecioDe(unidades.find(u => u.id === id)?.estructura)) return; // FIX: respaldo de seguridad
     const nuevo = parseFloat(precioTemp);
     if (!isNaN(nuevo) && nuevo > 0) {
       const m2Total = unidades.find(u => u.id === id)?.m2_total || 0;
@@ -397,8 +408,8 @@ const { data } = await query.limit(5000);
       m2_interior: parseFloat(f.m2_interior) || 0,
       m2_terraza: parseFloat(f.m2_terraza) || 0,
       m2_total: f.m2_total || 0,
-      precio_lista: puedeCambiarPrecio ? (parseFloat(f.precio_lista) || 0) : 0,
-      precio_m2: puedeCambiarPrecio ? (f.precio_m2 || 0) : 0,
+      precio_lista: puedePrecioDe(f.estructura) ? (parseFloat(f.precio_lista) || 0) : 0,
+      precio_m2: puedePrecioDe(f.estructura) ? (f.precio_m2 || 0) : 0,
       detalles: f.detalles || '',
       estructura: f.estructura || '',
     }));
@@ -568,7 +579,7 @@ const { data } = await query.limit(5000);
                     <input readOnly value={fila.m2_total}
                       style={{ width: '100%', padding: '4px 6px', border: '0.5px solid #ddd', borderRadius: '4px', fontSize: '12px', background: '#f0f0f8', boxSizing: 'border-box' }} />
                   </td>
-                  <td style={{ padding: '6px 8px', minWidth: '100px' }}>{puedeCambiarPrecio ? inpCell(idx, 'precio_lista', 'dinero') : <span style={{ fontSize: '12px', color: '#aaa' }}>solo Super Admin</span>}</td>
+                  <td style={{ padding: '6px 8px', minWidth: '100px' }}>{puedePrecioDe(fila.estructura) ? inpCell(idx, 'precio_lista', 'dinero') : <span style={{ fontSize: '12px', color: '#aaa' }}>solo Super Admin</span>}</td>
                   <td style={{ padding: '6px 8px', minWidth: '80px', background: '#f0f0f8' }}>
                     <InputDinero readOnly value={fila.precio_m2}
                       style={{ width: '100%', padding: '4px 6px', border: '0.5px solid #ddd', borderRadius: '4px', fontSize: '12px', background: '#f0f0f8', boxSizing: 'border-box' }} />
@@ -871,7 +882,7 @@ const { data } = await query.limit(5000);
                     <td style={{ padding: '12px 14px', color: '#333' }} onClick={e => e.stopPropagation()}>
                       {!precioVisible(u) ? (
                         <span style={{ color: '#ccc', fontSize: '12px' }}>—</span>
-                      ) : puedeCambiarPrecio && editandoPrecio === u.id ? (
+                      ) : puedePrecioDe(u.estructura) && editandoPrecio === u.id ? (
                         <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
                           <InputDinero value={precioTemp} onChange={e => setPrecioTemp(e.target.value)}
                             onKeyDown={e => { if (e.key === 'Enter') handleGuardarPrecio(u.id); if (e.key === 'Escape') { setEditandoPrecio(null); setPrecioTemp(''); } }}
@@ -881,11 +892,11 @@ const { data } = await query.limit(5000);
                           <button onClick={() => { setEditandoPrecio(null); setPrecioTemp(''); }} style={{ padding: '4px 8px', background: '#f0f0f0', color: '#333', border: 'none', borderRadius: '4px', fontSize: '12px', cursor: 'pointer' }}>✕</button>
                         </div>
                       ) : (
-                        <span onClick={() => { if (puedeCambiarPrecio) { setEditandoPrecio(u.id); setPrecioTemp(u.precio_lista || ''); } }}
-                          style={{ cursor: puedeCambiarPrecio ? 'pointer' : 'default', padding: '2px 6px', borderRadius: '4px', display: 'inline-block' }}
-                          title={puedeCambiarPrecio ? 'Click para editar precio' : ''}>
+                        <span onClick={() => { if (puedePrecioDe(u.estructura)) { setEditandoPrecio(u.id); setPrecioTemp(u.precio_lista || ''); } }}
+                          style={{ cursor: puedePrecioDe(u.estructura) ? 'pointer' : 'default', padding: '2px 6px', borderRadius: '4px', display: 'inline-block' }}
+                          title={puedePrecioDe(u.estructura) ? 'Click para editar precio' : (puedeCambiarPrecio ? 'El precio de esta etapa solo lo cambia un Super Admin' : '')}>
                           {fmt(u.precio_lista)}
-                          {puedeCambiarPrecio && <span style={{ marginLeft: '4px', fontSize: '11px', color: '#bbb' }}></span>}
+                          {puedePrecioDe(u.estructura) && <span style={{ marginLeft: '4px', fontSize: '11px', color: '#bbb' }}></span>}
                         </span>
                       )}
                     </td>
@@ -1132,7 +1143,7 @@ const { data } = await query.limit(5000);
             {inp('m² Interior', 'm2_interior', 'number')}
             {inp('m² Terraza', 'm2_terraza', 'number')}
             {inp('m² Total (automático)', 'm2_total', 'number', true)}
-            {puedeCambiarPrecio && inp('Precio de lista', 'precio_lista', 'dinero')}
+            {puedePrecioForm && inp('Precio de lista', 'precio_lista', 'dinero')}
             {inp('Precio por m² (automático)', 'precio_m2', 'dinero', true)}
             <div style={{ marginBottom: '12px' }}>
               <label style={{ fontSize: '11px', color: '#888', display: 'block', marginBottom: '4px' }}>Detalles</label>
