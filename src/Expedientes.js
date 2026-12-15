@@ -373,7 +373,17 @@ export default function Expedientes({ miRol, miAgente, soloEnviadosATitulacion =
     const { data } = await supabase.from('movimientos').select('*').in('tipo', ['Apartado', 'Vendida']).order('created_at', { ascending: false });
     setMovimientos(data || []);
     if (data && data.length > 0) {
-      const { data: docs } = await supabase.from('expediente_documentos').select('*').in('movimiento_id', data.map(m => m.id));
+      // FIX: el servidor entrega máximo 1,000 filas por consulta y ya hay
+      // más de 1,000 documentos en total — los últimos (los de los
+      // expedientes más recientes) quedaban fuera y se veían VACÍOS, como
+      // si el asesor no hubiera subido nada. Se piden por tandas de
+      // expedientes (cada tanda cabe holgada en el límite).
+      const ids = data.map(m => m.id);
+      const docs = [];
+      for (let i = 0; i < ids.length; i += 25) {
+        const { data: tanda } = await supabase.from('expediente_documentos').select('*').in('movimiento_id', ids.slice(i, i + 25));
+        if (tanda) docs.push(...tanda);
+      }
       const mapa = {};
       (docs || []).forEach(d => {
         if (!mapa[d.movimiento_id]) mapa[d.movimiento_id] = {};
