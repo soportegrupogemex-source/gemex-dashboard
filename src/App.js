@@ -27,6 +27,7 @@ import Programa from './Programa';
 import ObraDashboard from './ObraDashboard';
 import ObraRequisiciones from './ObraRequisiciones';
 import AvisosCRM from './AvisosCRM';
+import CierreInactividad, { olvidarActividad, consumirAvisoInactividad } from './CierreInactividad';
 // Iconos de línea (lucide-react) en lugar de emojis en todo el sidebar.
 import {
   Trophy, Contact, Briefcase, Building2, Users, Folder,
@@ -546,6 +547,7 @@ function Login() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [porInactividad] = useState(() => consumirAvisoInactividad());
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -566,6 +568,7 @@ function Login() {
           <LogoGemex />
           <p style={{ fontSize: '13px', color: '#666', marginTop: '12px' }}>Inicia sesión para continuar</p>
         </div>
+        {porInactividad && !error && <div style={{ background: 'rgba(255,255,255,0.08)', color: '#f0d9dd', padding: '10px', borderRadius: '8px', fontSize: '13px', marginBottom: '1rem' }}>Tu sesión se cerró por pasar 1 hora sin actividad. Vuelve a iniciar sesión.</div>}
         {error && <div style={{ background: '#3a1a1a', color: '#ff8080', padding: '10px', borderRadius: '8px', fontSize: '13px', marginBottom: '1rem' }}>{error}</div>}
         <form onSubmit={handleLogin}>
           <div style={{ marginBottom: '12px' }}>
@@ -734,7 +737,7 @@ function App() {
         const yaEstabaLogueado = sessionStorage.getItem('gemex_logueado') === '1';
         if (!yaEstabaLogueado) { sessionStorage.setItem('gemex_logueado', '1'); cargarAgente(session.user.email, true); }
         else cargarAgente(session.user.email, false);
-      } else { sessionStorage.removeItem('gemex_logueado'); }
+      } else { sessionStorage.removeItem('gemex_logueado'); olvidarActividad(); }
     });
     return () => subscription.unsubscribe();
   }, []);
@@ -788,6 +791,7 @@ function App() {
 
   return (
     <div style={{ display: 'flex', minHeight: '100vh', background: '#f5f5f5' }}>
+      <CierreInactividad />
       <Sidebar
         active={activePage} onNav={setActivePage}
         onLogout={() => supabase.auth.signOut()}
