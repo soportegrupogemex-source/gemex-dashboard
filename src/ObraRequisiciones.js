@@ -441,6 +441,7 @@ function FormPago({ cat, desdePedido, onCerrar, onCreada }) {
     : [{ partida_id: '', referencia: '', concepto: '', cantidad: '1', unidad: '', precio: '' }]);
   const [catPart, setCatPart] = useState(() => (desdePedido ? cat.partidas.find(x => x.id === desdePedido.lineas[0]?.partida_id)?.categoria || '' : ''));
   const [guardando, setGuardando] = useState(false);
+  const [facturaArch, setFacturaArch] = useState(null);
   const etiq = etiquetaAgrupacion(cat.frentes.find(x => x.desarrollo_id === f.desarrollo_id)?.desarrollos?.estructura);
   const grupos = useMemo(() => gruposDePartidas(cat, { desarrolloId: f.desarrollo_id }), [cat, f.desarrollo_id]);
   const catsPago = Object.keys(NOMBRE_CAT).filter(c => grupos.some(g => g.categoria === c));
@@ -497,6 +498,12 @@ function FormPago({ cat, desdePedido, onCerrar, onCreada }) {
       ? { roles: ['Gerente de Construcción', 'Super Admin'], title: `Requisición ${numReq(data)} rebasa el presupuesto`, body: `${data.razon_social} · ${$(data.total)} · necesita tu autorización` }
       : { roles: ['Tesorería'], title: `Requisición ${numReq(data)} por pagar`, body: `${data.razon_social} · ${$(data.total)} · dentro de presupuesto` };
     enviarPush({ correos: await correosDeRoles(aviso.roles), title: aviso.title, body: aviso.body, url: '/' });
+    if (facturaArch && data?.id) {
+      const pathF = `requisiciones/${data.folio}/factura-${Date.now()}-${facturaArch.name.replace(/[^A-Za-z0-9._-]+/g, '_')}`;
+      const { error: ef } = await supabase.storage.from('obra').upload(pathF, facturaArch);
+      if (!ef) { const { error: eg } = await supabase.rpc('req_guardar_factura', { p_id: data.id, p_path: pathF }); if (eg) alert('La requisición se creó, pero no se pudo guardar la factura: ' + eg.message); }
+      else alert('La requisición se creó, pero no se pudo subir la factura: ' + ef.message + '. Puedes subirla desde el detalle.');
+    }
     onCreada(data);
   };
 
@@ -528,6 +535,7 @@ function FormPago({ cat, desdePedido, onCerrar, onCreada }) {
         <div><label style={lbl}>Fiscal</label>
           <select value={f.fiscal} onChange={e => setF({ ...f, fiscal: e.target.value })} style={celda}><option value="no">No</option><option value="si">Sí (IVA 16%)</option></select></div>
         <div><label style={lbl}>Nº de factura</label><input value={f.factura} onChange={e => setF({ ...f, factura: e.target.value })} placeholder="Pendiente" style={celda} /></div>
+        <div><label style={lbl}>Archivo de la factura (opcional)</label><input type="file" accept="application/pdf,image/*,.xml,text/xml" onChange={e => setFacturaArch(e.target.files?.[0] || null)} style={{ fontSize: 12 }} /></div>
         <div><label style={lbl}>Forma de pago</label>
           <select value={f.forma_pago} onChange={e => setF({ ...f, forma_pago: e.target.value })} style={celda}>{Object.entries(FORMAS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
         <div style={{ gridColumn: 'span 2' }}><label style={lbl}>Concepto</label><input value={f.concepto} onChange={e => setF({ ...f, concepto: e.target.value })} placeholder="Puertas, pastas MO, gasolina…" style={celda} /></div>
@@ -598,7 +606,7 @@ function FormPago({ cat, desdePedido, onCerrar, onCreada }) {
   );
 }
 
-function DetalleRequisicion({ req, puedeAutorizarRebasa, puedePagar, miCorreo, miRol, onCerrar, onCambio }) {
+function DetalleRequisicion({ req, puedeAutorizarRebasa, puedePagar, puedeCompras, miCorreo, miRol, onCerrar, onCambio }) {
   const [lineas, setLineas] = useState(null);
   const [cargos, setCargos] = useState([]);
   const [fecha, setFecha] = useState(hoyISO());
@@ -669,6 +677,23 @@ function DetalleRequisicion({ req, puedeAutorizarRebasa, puedePagar, miCorreo, m
     const { data } = await supabase.storage.from('obra').createSignedUrl(req.comprobante_path, 300);
     if (data?.signedUrl) window.open(data.signedUrl, '_blank');
   };
+  const verFactura = async () => {
+    const { data } = await supabase.storage.from('obra').createSignedUrl(req.factura_path, 300);
+    if (data?.signedUrl) window.open(data.signedUrl, '_blank');
+  };
+  // La factura se puede subir o cambiar en cualquier momento (también ya pagada)
+  const puedeFactura = solicitanteCorreo === (miCorreo || '').toLowerCase() || puedeCompras || puedePagar;
+  const subirFactura = async (file) => {
+    if (!file) return;
+    setOcupado(true);
+    const path = `requisiciones/${req.folio}/factura-${Date.now()}-${file.name.replace(/[^A-Za-z0-9._-]+/g, '_')}`;
+    const { error: eu } = await supabase.storage.from('obra').upload(path, file);
+    if (eu) { alert('No se pudo subir la factura: ' + eu.message); setOcupado(false); return; }
+    const { error } = await supabase.rpc('req_guardar_factura', { p_id: req.id, p_path: path });
+    setOcupado(false);
+    if (error) { await supabase.storage.from('obra').remove([path]); alert('No se pudo guardar la factura: ' + error.message); return; }
+    onCambio();
+  };
   const pdf = () => descargarRequisicionPdf({ req, lineas: lineas || [], torres: letrasTorres(cargos), etiquetaTorres: req.desarrollos?.estructura === 'Horizontal' ? 'MANZANAS' : 'TORRES', desarrollo: req.desarrollos?.nombre, autorizo });
 
   const nombreDe = (correo) => (correo || '').split('@')[0];
@@ -729,8 +754,24 @@ function DetalleRequisicion({ req, puedeAutorizarRebasa, puedePagar, miCorreo, m
       {req.estatus === 'rechazada' && <div style={{ fontSize: 12, color: '#C0392B', marginTop: 8 }}><b>Rechazada por {nombreDe(req.autorizada_por)}:</b> {req.rechazo_motivo}</div>}
       {req.autorizada_por && req.estatus !== 'rechazada' && <div style={{ fontSize: 11, color: '#888', marginTop: 8 }}>Autorizada: {req.autorizada_por}</div>}
       {req.estatus === 'pagada' && (
-        <div style={{ fontSize: 12, marginTop: 6 }}>Pagada el {fechaCorta(req.fecha_pago)} por {nombreDe(req.pagada_por)}. <button onClick={verComprobante} style={{ ...btn, padding: '2px 8px', color: '#3B82F6' }}>Comprobante</button></div>
+        <div style={{ fontSize: 12, marginTop: 6 }}>Pagada el {fechaCorta(req.fecha_pago)} por {nombreDe(req.pagada_por)}. <button onClick={verComprobante} style={{ ...btn, padding: '2px 8px', color: '#3B82F6' }}>Comprobante de pago</button>
+          <div style={{ fontSize: 11, marginTop: 4, color: req.real_cargado_en ? '#27500A' : '#B45309' }}>
+            {req.real_cargado_en ? 'Se sumó al Real de las partidas en Programa.' : `No se pudo sumar al Real de Programa${req.real_nota ? ': ' + req.real_nota : '.'}`}
+          </div>
+        </div>
       )}
+      <div style={{ marginTop: 10, padding: 10, background: '#f7f7f9', borderRadius: 8, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <span style={{ fontSize: 12, fontWeight: 700 }}>Factura</span>
+        {req.factura_path
+          ? <button onClick={verFactura} style={{ ...btn, padding: '2px 8px', color: '#3B82F6' }}>Ver factura</button>
+          : <span style={{ fontSize: 12, color: '#888' }}>Sin archivo{req.factura ? ` (Nº ${req.factura})` : ''}</span>}
+        {puedeFactura && (
+          <label style={{ ...btn, marginLeft: 'auto', cursor: ocupado ? 'default' : 'pointer', opacity: ocupado ? 0.6 : 1 }}>
+            {ocupado ? 'Subiendo...' : req.factura_path ? 'Cambiar factura' : 'Subir factura'}
+            <input type="file" accept="application/pdf,image/*,.xml,text/xml" disabled={ocupado} style={{ display: 'none' }} onChange={e => { subirFactura(e.target.files?.[0]); e.target.value = ''; }} />
+          </label>
+        )}
+      </div>
 
       {req.estatus === 'solicitada' && req.rebasa && puedeAutorizarRebasa && (
         <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
@@ -908,7 +949,7 @@ export default function ObraRequisiciones() {
       {nueva && <FormPago cat={cat} desdePedido={nueva.desdePedido} onCerrar={() => setNueva(null)}
         onCreada={(nuevaReq) => { setNueva(null); setSeccion('pagos'); setTab(nuevaReq?.estatus === 'autorizada' ? 'porpagar' : 'pendientes'); cargar(); if (nuevaReq?.id) descargarPdfDeRequisicion(nuevaReq); }} />}
       {provModal && <ModalProveedor prov={provModal.id ? provModal : null} puedeEditar={puedeCompras} onCerrar={() => setProvModal(null)} onGuardado={() => { setProvModal(null); cargar(); }} />}
-      {abiertaActual && <DetalleRequisicion req={abiertaActual} puedeAutorizarRebasa={puedeAutorizarRebasa} puedePagar={puedePagar} miCorreo={miCorreo} miRol={miRol} onCerrar={() => setAbierta(null)} onCambio={() => { setAbierta(null); cargar(); }} />}
+      {abiertaActual && <DetalleRequisicion req={abiertaActual} puedeAutorizarRebasa={puedeAutorizarRebasa} puedePagar={puedePagar} puedeCompras={puedeCompras} miCorreo={miCorreo} miRol={miRol} onCerrar={() => setAbierta(null)} onCambio={() => { setAbierta(null); cargar(); }} />}
       {pedidoActual && <DetallePedido pedido={pedidoActual} cat={cat} puedeCompras={puedeCompras} puedePedir={puedePedir} miCorreo={miCorreo} onCerrar={() => setPedidoAbierto(null)} onCambio={() => { setPedidoAbierto(null); cargar(); }}
         onCrearPago={(pedido, lineas) => { setPedidoAbierto(null); setNueva({ desdePedido: { pedido, lineas } }); }} />}
     </div>
