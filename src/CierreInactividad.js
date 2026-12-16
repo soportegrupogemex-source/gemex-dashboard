@@ -1,10 +1,10 @@
 import { useEffect } from 'react';
 import { supabase } from './supabase';
 
-// Cierra la sesión después de 1 hora sin actividad (clics, teclas, toques, scroll o mover el mouse).
+// Cierra la sesión después de 24 horas sin actividad (clics, teclas, toques, scroll o mover el mouse).
 // La última actividad se guarda en localStorage para que cuente igual con varias pestañas abiertas y para
 // que, si alguien cierra la pestaña y vuelve horas después, la sesión guardada se cierre al abrir.
-export const LIMITE_INACTIVIDAD_MS = 60 * 60 * 1000;
+export const LIMITE_INACTIVIDAD_MS = 24 * 60 * 60 * 1000;
 const CLAVE = 'gemex_ultima_actividad';
 const AVISO = 'gemex_cerrada_por_inactividad';
 const REVISAR_CADA_MS = 30 * 1000;
@@ -41,7 +41,7 @@ export default function CierreInactividad() {
     const alActividad = () => {
       const ahora = Date.now();
       if (ahora - ultimoGuardado < GUARDAR_CADA_MS) return;
-      // si la pestaña estuvo dormida más de una hora, esto ya no cuenta como actividad: se cierra
+      // si la pestaña estuvo dormida más de 24 horas, esto ya no cuenta como actividad: se cierra
       cerrarSiVencio();
       if (cerrando) return;
       ultimoGuardado = ahora;

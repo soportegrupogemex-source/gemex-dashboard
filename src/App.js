@@ -568,7 +568,7 @@ function Login() {
           <LogoGemex />
           <p style={{ fontSize: '13px', color: '#666', marginTop: '12px' }}>Inicia sesión para continuar</p>
         </div>
-        {porInactividad && !error && <div style={{ background: 'rgba(255,255,255,0.08)', color: '#f0d9dd', padding: '10px', borderRadius: '8px', fontSize: '13px', marginBottom: '1rem' }}>Tu sesión se cerró por pasar 1 hora sin actividad. Vuelve a iniciar sesión.</div>}
+        {porInactividad && !error && <div style={{ background: 'rgba(255,255,255,0.08)', color: '#f0d9dd', padding: '10px', borderRadius: '8px', fontSize: '13px', marginBottom: '1rem' }}>Tu sesión se cerró por pasar 24 horas sin actividad. Vuelve a iniciar sesión.</div>}
         {error && <div style={{ background: '#3a1a1a', color: '#ff8080', padding: '10px', borderRadius: '8px', fontSize: '13px', marginBottom: '1rem' }}>{error}</div>}
         <form onSubmit={handleLogin}>
           <div style={{ marginBottom: '12px' }}>
