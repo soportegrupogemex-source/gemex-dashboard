@@ -493,6 +493,15 @@ function DetalleFrente({ frente, onVolver }) {
     marcarLocal(p.etapa_id);
     return true;
   };
+  // Cambia el título de TODAS las partidas que lo comparten (en esa etapa y categoría).
+  const renombrarGrupo = async (e, cat, viejo, nuevo) => {
+    const valor = String(nuevo || '').trim() || null;
+    const { error: er } = await supabase.from('prog_partidas').update({ grupo: valor }).eq('etapa_id', e.id).eq('categoria', cat).eq('grupo', viejo);
+    if (er) { alert(er.message); return false; }
+    setPartidas(prev => prev.map(x => (x.etapa_id === e.id && x.categoria === cat && x.grupo === viejo ? { ...x, grupo: valor } : x)));
+    marcarLocal(e.id);
+    return true;
+  };
   const asignarProveedor = async (p, provId) => {
     const { error: er } = await supabase.rpc('prog_asignar_proveedor', { p_partidas: [p.id], p_proveedor: provId || null });
     if (er) { alert(er.message); return; }
@@ -848,7 +857,7 @@ function DetalleFrente({ frente, onVolver }) {
                       </thead>
                       <tbody>
                         {ps.map(p => {
-                          const filaGrupo = p.grupo && p.grupo !== grupoPrev ? <tr key={`g-${p.id}`}><td colSpan={11 + semanas.length * colsSem} style={{ ...td, textAlign: 'left', fontSize: 11, fontWeight: 700, color: '#888', background: '#fafafa' }}>{p.grupo}</td></tr> : null;
+                          const filaGrupo = p.grupo && p.grupo !== grupoPrev ? <tr key={`g-${p.id}`}><td colSpan={11 + semanas.length * colsSem} style={{ ...td, textAlign: 'left', fontSize: 11, fontWeight: 700, color: '#888', background: '#fafafa' }}>{editaPres ? <Celda valor={p.grupo} onGuardar={v => renombrarGrupo(e, cat.id, p.grupo, v)} ancho={260} alinear="left" title="Cambia el título de todas las partidas de este grupo" /> : p.grupo}</td></tr> : null;
                           grupoPrev = p.grupo || '__';
                           return (
                             <React.Fragment key={p.id}>
@@ -859,6 +868,7 @@ function DetalleFrente({ frente, onVolver }) {
                                     <Celda valor={p.descripcion} onGuardar={v => guardarPartida(p, 'descripcion', v)} disabled={!editaPres} ancho={190} alinear="left" />
                                     {editaPres && <button onClick={() => eliminarPartida(p)} title="Eliminar partida" style={{ border: 'none', background: 'none', color: '#bbb', cursor: 'pointer', fontSize: 11 }}>Quitar</button>}
                                   </div>
+                                  {editaPres && <div style={{ marginTop: 3 }}><Celda valor={p.grupo || ''} onGuardar={v => guardarPartida(p, 'grupo', v || null)} ancho={190} alinear="left" placeholder="Título (opcional)" title="Las partidas seguidas con el mismo título quedan juntas bajo una franja gris" /></div>}
                                 </td>
                                 <td style={td}><Celda valor={p.unidad} onGuardar={v => guardarPartida(p, 'unidad', v)} disabled={!editaPres} ancho={60} alinear="left" /></td>
                                 <td style={td}><Celda valor={p.precio} numero onGuardar={v => guardarPartida(p, 'precio', v)} disabled={!editaPres} ancho={104} /></td>
