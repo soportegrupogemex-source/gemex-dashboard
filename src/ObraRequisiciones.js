@@ -271,9 +271,10 @@ function FormPedido({ cat, onCerrar, onCreado }) {
   const [frenteId, setFrenteId] = useState('');
   const [etapaId, setEtapaId] = useState('');
   const [notas, setNotas] = useState('');
-  const LINEA_VACIA = { partida_id: '', cantidad: '', nota: '' };
   const [categoria, setCategoria] = useState('');
-  const [lineas, setLineas] = useState([LINEA_VACIA]);
+  // Se listan TODOS los insumos de la categoría; solo viajan los que tengan cantidad.
+  const [pedido, setPedido] = useState({}); // { [partida_id]: { cantidad, nota } }
+  const [filtro, setFiltro] = useState('');
   const [guardando, setGuardando] = useState(false);
   const etapas = cat.etapas.filter(e => e.frente_id === frenteId && e.estatus === 'abierta').sort((a, b) => a.orden - b.orden);
   const grupos = useMemo(() => {
@@ -281,11 +282,12 @@ function FormPedido({ cat, onCerrar, onCreado }) {
     Object.keys(NOMBRE_CAT).forEach(c => { const lista = cat.partidas.filter(p => p.etapa_id === etapaId && p.categoria === c); if (lista.length) g.push({ clave: c, label: NOMBRE_CAT[c], lista }); });
     return g;
   }, [cat.partidas, etapaId]);
-  const setLinea = (i, k, v) => setLineas(ls => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
+  const setPed = (id, k, v) => setPedido(m => ({ ...m, [id]: { ...(m[id] || { cantidad: '', nota: '' }), [k]: v } }));
+  const lineas = Object.entries(pedido).filter(([, l]) => Number(l.cantidad) > 0).map(([partida_id, l]) => ({ partida_id, cantidad: l.cantidad, nota: l.nota || '' }));
   const enviar = async () => {
     if (!etapaId) { alert('Elige la torre y la etapa.'); return; }
     if (!categoria) { alert('Elige de qué son las partidas (materiales, mano de obra...).'); return; }
-    if (lineas.some(l => !l.partida_id || !(Number(l.cantidad) > 0))) { alert('Cada renglón necesita partida y cantidad.'); return; }
+    if (lineas.length === 0) { alert('Escribe la cantidad en al menos un insumo.'); return; }
     setGuardando(true);
     const { data, error } = await supabase.rpc('req_materiales_crear', { p_etapa: etapaId, p_notas: notas, p_lineas: lineas.map(l => ({ partida_id: l.partida_id, cantidad: Number(l.cantidad), nota: l.nota })) });
     if (error) { alert('No se pudo enviar el pedido: ' + error.message); setGuardando(false); return; }
@@ -300,40 +302,61 @@ function FormPedido({ cat, onCerrar, onCreado }) {
       <div style={{ fontSize: 12, color: '#888', marginBottom: 10 }}>Lo que Construcción necesita para ejecutar. Compras lo cotiza y hace la requisición de pago. Solo aparecen etapas abiertas.</div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 8, marginBottom: 10 }}>
         <div><label style={lbl}>Torre</label>
-          <select value={frenteId} onChange={e => { setFrenteId(e.target.value); setEtapaId(''); setCategoria(''); setLineas([LINEA_VACIA]); }} style={celda}>
+          <select value={frenteId} onChange={e => { setFrenteId(e.target.value); setEtapaId(''); setCategoria(''); setPedido({}); setFiltro(''); }} style={celda}>
             <option value="">Selecciona...</option>{cat.frentes.map(f => <option key={f.id} value={f.id}>{nombreFrente(f)}</option>)}
           </select></div>
         <div><label style={lbl}>Etapa</label>
-          <select value={etapaId} onChange={e => { setEtapaId(e.target.value); setCategoria(''); setLineas([LINEA_VACIA]); }} disabled={!frenteId} style={celda}>
+          <select value={etapaId} onChange={e => { setEtapaId(e.target.value); setCategoria(''); setPedido({}); setFiltro(''); }} disabled={!frenteId} style={celda}>
             <option value="">{frenteId && etapas.length === 0 ? 'Sin etapas abiertas' : 'Selecciona...'}</option>{etapas.map(e => <option key={e.id} value={e.id}>{e.nombre}</option>)}
           </select></div>
         <div><label style={lbl}>Partidas de</label>
-          <select value={categoria} onChange={e => { setCategoria(e.target.value); setLineas([LINEA_VACIA]); }} disabled={!etapaId} style={celda}>
+          <select value={categoria} onChange={e => { setCategoria(e.target.value); setPedido({}); setFiltro(''); }} disabled={!etapaId} style={celda}>
             <option value="">Selecciona...</option>{grupos.map(g => <option key={g.clave} value={g.clave}>{g.label} ({g.lista.length})</option>)}
           </select></div>
       </div>
       <div style={{ fontSize: 11, color: '#888', marginBottom: 6 }}>Un pedido es de una sola categoría: los materiales en un pedido, la mano de obra en otro.</div>
       {frenteId && etapas.length === 0 && <div style={{ fontSize: 12, color: '#B45309', marginBottom: 8 }}>Esta torre no tiene etapas abiertas. Se abren en Programa.</div>}
-      <div style={{ fontSize: 13, fontWeight: 700, margin: '8px 0 6px' }}>Partidas que se piden</div>
-      {lineas.map((l, i) => {
-        const par = cat.partidas.find(x => x.id === l.partida_id);
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '8px 0 6px' }}>
+        <div style={{ fontSize: 13, fontWeight: 700 }}>Insumos que se piden</div>
+        <span style={{ fontSize: 12, color: lineas.length ? '#27500A' : '#888' }}>{lineas.length} con cantidad</span>
+        {categoria && <input placeholder="Buscar insumo..." value={filtro} onChange={e => setFiltro(e.target.value)} style={{ ...inp, marginLeft: 'auto', width: 200 }} />}
+      </div>
+      {!categoria && <div style={{ fontSize: 12, color: '#888', padding: '10px 0' }}>Elige de qué son las partidas para ver todos los insumos.</div>}
+      {categoria && (() => {
+        const q = filtro.trim().toLowerCase();
+        const lista = (grupos.find(g => g.clave === categoria)?.lista || []).filter(x => !q || `${x.descripcion} ${x.grupo || ''}`.toLowerCase().includes(q));
+        const bloques = porGrupo(lista);
+        if (lista.length === 0) return <div style={{ fontSize: 12, color: '#888', padding: '10px 0' }}>Ningún insumo coincide.</div>;
         return (
-          <div key={i} style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 }}>
-            <select value={l.partida_id} onChange={e => setLinea(i, 'partida_id', e.target.value)} disabled={!categoria} style={{ ...inp, flex: '1 1 300px' }}>
-              <option value="">{categoria ? 'Partida…' : 'Elige primero de qué son las partidas'}</option>
-              {porGrupo(grupos.find(g => g.clave === categoria)?.lista || []).map(([gr, ps]) => {
-                const ops = ps.map(x => <option key={x.id} value={x.id}>{x.descripcion}{x.unidad ? ` (${x.unidad})` : ''}</option>);
-                return gr ? <optgroup key={gr} label={gr}>{ops}</optgroup> : <React.Fragment key="-">{ops}</React.Fragment>;
-              })}
-            </select>
-            <input type="number" min="0" placeholder="Cantidad" value={l.cantidad} onChange={e => setLinea(i, 'cantidad', e.target.value)} style={{ ...inp, width: 100, textAlign: 'right' }} />
-            <span style={{ fontSize: 11, color: '#888', minWidth: 120 }}>{par ? `Presupuestado: ${Number(par.cantidad)} ${par.unidad || ''}` : ''}</span>
-            <input placeholder="Nota" value={l.nota} onChange={e => setLinea(i, 'nota', e.target.value)} style={{ ...inp, flex: '1 1 140px' }} />
-            {lineas.length > 1 && <button onClick={() => setLineas(ls => ls.filter((_, j) => j !== i))} style={{ ...btn, padding: '0 6px', color: '#C0392B' }}>×</button>}
+          <div style={{ maxHeight: 380, overflowY: 'auto', border: '0.5px solid #e0e0e0', borderRadius: 8 }}>
+            <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12 }}>
+              <thead><tr style={{ textAlign: 'left', color: '#666', fontSize: 11, position: 'sticky', top: 0, background: '#f6f6f6' }}>
+                <th style={{ padding: '6px 8px' }}>Insumo</th><th style={{ padding: '6px 8px' }}>Unidad</th><th style={{ padding: '6px 8px', textAlign: 'right' }}>Presupuestado</th><th style={{ padding: '6px 8px', width: 110 }}>Cantidad</th><th style={{ padding: '6px 8px' }}>Nota</th>
+              </tr></thead>
+              <tbody>
+                {bloques.map(([gr, ps]) => (
+                  <React.Fragment key={gr || '-'}>
+                    {gr && <tr><td colSpan={5} style={{ padding: '5px 8px', fontSize: 11, fontWeight: 700, color: '#888', background: '#fafafa' }}>{gr}</td></tr>}
+                    {ps.map(x => {
+                      const l = pedido[x.id] || { cantidad: '', nota: '' };
+                      const activo = Number(l.cantidad) > 0;
+                      return (
+                        <tr key={x.id} style={{ borderTop: '0.5px solid #f0f0f0', background: activo ? '#F3F9EC' : 'transparent' }}>
+                          <td style={{ padding: '4px 8px' }}>{x.descripcion}</td>
+                          <td style={{ padding: '4px 8px', color: '#888' }}>{x.unidad || ''}</td>
+                          <td style={{ padding: '4px 8px', textAlign: 'right', color: '#888' }}>{Number(x.cantidad)}</td>
+                          <td style={{ padding: '3px 8px' }}><input type="number" min="0" placeholder="0" value={l.cantidad} onChange={e => setPed(x.id, 'cantidad', e.target.value)} style={{ ...inp, width: 96, textAlign: 'right' }} /></td>
+                          <td style={{ padding: '3px 8px' }}><input placeholder="Nota" value={l.nota} onChange={e => setPed(x.id, 'nota', e.target.value)} style={{ ...inp, width: '100%', minWidth: 110 }} /></td>
+                        </tr>
+                      );
+                    })}
+                  </React.Fragment>
+                ))}
+              </tbody>
+            </table>
           </div>
         );
-      })}
-      <button onClick={() => setLineas(ls => [...ls, LINEA_VACIA])} disabled={!categoria} style={btn}>+ Partida</button>
+      })()}
       <label style={{ ...lbl, marginTop: 12 }}>Notas para Compras</label>
       <input value={notas} onChange={e => setNotas(e.target.value)} style={{ ...celda, marginBottom: 12 }} />
       <div style={{ display: 'flex', gap: 8 }}>
@@ -767,7 +790,7 @@ export default function ObraRequisiciones() {
         traerTodo(() => supabase.from('obra_requisicion_cargos').select('requisicion_id, obra_torres(nombre, torre), prog_frentes(nombre)').order('id')),
         traerTodo(() => supabase.from('prog_frentes').select('id, desarrollo_id, nombre, desarrollos(nombre, estructura)').order('created_at')),
         traerTodo(() => supabase.from('prog_etapas').select('id, frente_id, nombre, estatus, orden').order('orden')),
-        traerTodo(() => supabase.from('prog_partidas').select('id, etapa_id, categoria, descripcion, unidad, cantidad, precio, ampliado, proveedor_id, orden').order('orden')),
+        traerTodo(() => supabase.from('prog_partidas').select('id, etapa_id, categoria, grupo, descripcion, unidad, cantidad, precio, ampliado, proveedor_id, orden').order('orden')),
         traerTodo(() => supabase.from('obra_requisicion_cargos').select('prog_partida_id, monto, obra_requisiciones!inner(estatus)').not('prog_partida_id', 'is', null).order('id')),
         traerTodo(() => supabase.from('req_materiales').select('*, prog_frentes(nombre)').order('folio', { ascending: false })),
         traerTodo(() => supabase.from('obra_proveedores').select('*, desarrollos(nombre)').order('nombre')),
